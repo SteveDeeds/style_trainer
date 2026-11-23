@@ -1,5 +1,5 @@
 export const LAYERS = {
-  full: ['Kicks + on-beat roots', 'Add snares + off-beat roots', 'Add hi-hats + other on-beat notes', 'All source notes'],
+  full: ['Kicks + on-beat roots', 'Add snares + off-beat roots', 'Add on-beat hi-hats + other on-beat notes', 'All source notes'],
   drums: ['All kick notes', 'Add all snare / cross-stick notes', 'Add on-beat hi-hat notes', 'Add offbeat hi-hats + all percussion / fills'],
   bass: ['Root notes on the main beats', 'Add root notes off the beat', 'Add other notes on the main beats', 'All source bass notes'],
   chords: ['Chord roots on the main beats', 'Add chord roots off the beat', 'Add other chord notes on the main beats', 'All source chord notes'],
@@ -32,11 +32,13 @@ export function stylePartOf(note, sourceType) {
 
 export function styleTracks(style) {
   const tracks = new Map();
+  const trackCounts = new Map();
   const families = ['Piano', 'Chromatic percussion', 'Organ', 'Guitar', 'Bass', 'Strings', 'Ensemble', 'Brass', 'Reed', 'Pipe', 'Synth lead', 'Synth pad', 'Synth effects', 'Ethnic', 'Percussive', 'Sound effects'];
   for (const note of style.notes) {
     const id = trackIdOf(note);
     if (!tracks.has(id)) {
       const part = partOf(note);
+      trackCounts.set(note.track, (trackCounts.get(note.track) ?? 0) + 1);
       tracks.set(id, {
         id, part, channel: note.channel, track: note.track,
         name: `${part === 'drums' ? 'Drums' : part === 'bass' ? 'Bass' : families[Math.floor(note.program / 8)]} · Track ${note.track + 1} / Ch ${note.channel + 1}${part === 'drums' ? '' : ` · GM ${note.program + 1}`}`,
@@ -45,7 +47,7 @@ export function styleTracks(style) {
     }
   }
   return [...tracks.values()].sort((a, b) => a.track - b.track || a.channel - b.channel).map(track => ({
-    ...track, name: track.trackName && [...tracks.values()].filter(other => other.track === track.track).length === 1 ?
+    ...track, name: track.trackName && trackCounts.get(track.track) === 1 ?
       `${track.trackName} · ${track.name}` : track.name,
   }));
 }
@@ -72,14 +74,7 @@ function onMainBeat(tick, ppq, denominator) {
   return Math.abs(beat - Math.round(beat)) < .06;
 }
 
-export function drumNoteTier(note) {
-  if ([33, 35, 36].includes(note.pitch)) return 1;
-  if ([31, 37, 38, 40].includes(note.pitch)) return 2;
-  if ([42, 44, 46].includes(note.pitch)) return 3;
-  return 4;
-}
-
-export function pitchedNoteTier(note, root, ppq, denominator) {
+function pitchedNoteTier(note, root, ppq, denominator) {
   const onBeat = onMainBeat(note.tick, ppq, denominator);
   const isRoot = root !== undefined && note.pitch % 12 === root;
   if (isRoot && onBeat) return 1;
@@ -88,51 +83,45 @@ export function pitchedNoteTier(note, root, ppq, denominator) {
   return 4;
 }
 
-export function noteTier(note, root, ppq, denominator) {
-  if (note.part === 'drums') return drumNoteTier(note);
-  return pitchedNoteTier(note, root, ppq, denominator);
-}
-
-export function compareExerciseNotes(a, b, ppq, denominator) {
+function compareExerciseNotes(a, b, ppq, denominator) {
   if (a.tier !== b.tier) return a.tier - b.tier;
   const beatTicks = ppq * 4 / denominator;
   const aDist = Math.min(a.tick % beatTicks, beatTicks - (a.tick % beatTicks)) / beatTicks;
   const bDist = Math.min(b.tick % beatTicks, beatTicks - (b.tick % beatTicks)) / beatTicks;
   if (Math.abs(aDist - bDist) > 0.01) return aDist - bDist;
-  const aInst = a.part === 'drums' ? ([33, 35, 36].includes(a.pitch) ? 0 : [31, 37, 38, 40].includes(a.pitch) ? 1 : [42, 44, 46].includes(a.pitch) ? 2 : 3) : (a.part === 'bass' ? 0 : 1);
-  const bInst = b.part === 'drums' ? ([33, 35, 36].includes(b.pitch) ? 0 : [31, 37, 38, 40].includes(b.pitch) ? 1 : [42, 44, 46].includes(b.pitch) ? 2 : 3) : (b.part === 'bass' ? 0 : 1);
+  const aInst = a.part === 'bass' ? 0 : 1;
+  const bInst = b.part === 'bass' ? 0 : 1;
   if (aInst !== bInst) return aInst - bInst;
   if (a.tick !== b.tick) return a.tick - b.tick;
   if ((b.velocity ?? 100) !== (a.velocity ?? 100)) return (b.velocity ?? 100) - (a.velocity ?? 100);
   return a.pitch - b.pitch;
 }
 
-export function barLevelQuotas(barNotes, ppq, denominator) {
-  const N = barNotes.length;
-  if (N === 0) return [0, 0, 0, 0];
-  const t1 = barNotes.filter(n => n.tier <= 1).length;
-  const t2 = barNotes.filter(n => n.tier <= 2).length;
-  const t3 = barNotes.filter(n => n.tier <= 3).length;
+function barLevelQuotas(barNotes) {
+  const total = barNotes.length;
+  if (total === 0) return [0, 0, 0, 0];
+  const rootsOnBeat = barNotes.filter(note => note.tier <= 1).length;
+  const allRoots = barNotes.filter(note => note.tier <= 2).length;
+  const allOnBeat = barNotes.filter(note => note.tier <= 3).length;
 
-  let k1 = Math.max(t1, 1);
-  if (t1 === 0) k1 = Math.max(1, Math.ceil(N * 0.25));
-  if (N >= 2 && k1 >= N) k1 = Math.min(N - 1, Math.max(1, Math.ceil(N * 0.25)));
-  k1 = Math.min(N, k1);
+  let first = Math.max(rootsOnBeat, 1);
+  if (rootsOnBeat === 0) first = Math.max(1, Math.ceil(total * .25));
+  if (total >= 2 && first >= total) first = Math.min(total - 1, Math.max(1, Math.ceil(total * .25)));
+  first = Math.min(total, first);
 
-  const minL2 = N >= 2 ? Math.max(k1 + (N > k1 ? 1 : 0), 2) : k1;
-  let k2 = Math.max(t2, minL2);
-  if (t2 <= k1) k2 = Math.max(minL2, Math.ceil(N * 0.50));
-  if (N >= 3 && k2 >= N) k2 = Math.min(N - 1, Math.max(minL2, Math.ceil(N * 0.50)));
-  k2 = Math.min(N, Math.max(k1, k2));
+  const minimumSecond = total >= 2 ? Math.max(first + (total > first ? 1 : 0), 2) : first;
+  let second = Math.max(allRoots, minimumSecond);
+  if (allRoots <= first) second = Math.max(minimumSecond, Math.ceil(total * .50));
+  if (total >= 3 && second >= total) second = Math.min(total - 1, Math.max(minimumSecond, Math.ceil(total * .50)));
+  second = Math.min(total, Math.max(first, second));
 
-  const minL3 = N >= 3 ? Math.max(k2 + (N > k2 ? 1 : 0), 3) : k2;
-  let k3 = Math.max(t3, minL3);
-  if (t3 <= k2) k3 = Math.max(minL3, Math.ceil(N * 0.75));
-  if (N >= 4 && k3 >= N) k3 = Math.min(N - 1, Math.max(minL3, Math.ceil(N * 0.75)));
-  k3 = Math.min(N, Math.max(k2, k3));
+  const minimumThird = total >= 3 ? Math.max(second + (total > second ? 1 : 0), 3) : second;
+  let third = Math.max(allOnBeat, minimumThird);
+  if (allOnBeat <= second) third = Math.max(minimumThird, Math.ceil(total * .75));
+  if (total >= 4 && third >= total) third = Math.min(total - 1, Math.max(minimumThird, Math.ceil(total * .75)));
+  third = Math.min(total, Math.max(second, third));
 
-  const k4 = N;
-  return [k1, k2, k3, k4];
+  return [first, second, third, total];
 }
 
 function drumLayer(n, level, ppq, meter) {
@@ -144,13 +133,6 @@ function drumLayer(n, level, ppq, meter) {
   const pulse = n.tick / pulseTicks;
   const onPulse = Math.abs(pulse - Math.round(pulse)) < .06;
   return level >= 3 && [42, 44, 46].includes(n.pitch) && onPulse;
-}
-
-function pitchedLayer(note, level, root, ppq, denominator) {
-  if (level === 4) return true;
-  const onBeat = onMainBeat(note.tick, ppq, denominator);
-  const isRoot = root !== undefined && note.pitch % 12 === root;
-  return (isRoot && (onBeat || level >= 2)) || (onBeat && level >= 3);
 }
 
 function harmonyChanges(notes) {
@@ -178,28 +160,53 @@ export function masteryFanfarePitches(key) {
   return [0, 0, 0, minor ? 3 : 4, 7, 12, 7, 12].map(interval => 60 + tonic + interval);
 }
 
-export function randomHarmony(key, bars, random = Math.random) {
+export function diatonicChord(key, degree, kind = 'seventh') {
   const { tonic, minor } = keySignature(key);
-  if (!Number.isInteger(bars) || bars < 1 || bars > 8) throw new Error('Random harmony needs 1 to 8 bars.');
+  if (!Number.isInteger(degree) || degree < 0 || degree > 6) throw new Error('Choose a scale degree from 0 to 6.');
+  if (!['triad', 'seventh', 'ninth', 'sus4'].includes(kind)) throw new Error('Choose a supported chord type.');
   const scale = minor ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11];
   const names = /b|^F$|^Dm$|^Gm$|^Cm$|^Fm$/.test(key) ?
     ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'] :
     ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  const root = (tonic + scale[degree]) % 12;
+  const intervals = Array.from({ length: 7 }, (_, index) =>
+    (scale[(degree + index) % 7] - scale[degree] + 12) % 12);
+  const diminished = intervals[4] === 6;
+  const chordMinor = intervals[2] === 3;
+  if ((kind === 'ninth' && (intervals[1] !== 2 || diminished)) ||
+      (kind === 'sus4' && (intervals[3] !== 5 || diminished))) kind = 'seventh';
+  const chordIntervals = kind === 'sus4' ? [0, 5, 7] : [0, intervals[2], intervals[4]];
+  let quality = kind === 'sus4' ? 'sus4' : diminished ? 'dim' : chordMinor ? 'm' : '';
+  if (kind === 'seventh' || kind === 'ninth') {
+    chordIntervals.push(intervals[6]);
+    quality = diminished ? 'm7b5' : chordMinor ? 'm7' : intervals[6] === 11 ? 'maj7' : '7';
+  }
+  if (kind === 'ninth') {
+    chordIntervals.push(2);
+    quality = chordMinor ? 'm9' : intervals[6] === 11 ? 'maj9' : '9';
+  }
+  const chord = { root, intervals, minor: chordMinor, chordIntervals, name: names[root] + quality };
+  // A four-voice ninth voicing omits the fifth rather than adding source notes.
+  if (kind === 'ninth') chord.voicingIntervals = [0, intervals[2], 2, intervals[6]];
+  return chord;
+}
+
+export function randomHarmony(key, bars, random = Math.random) {
+  keySignature(key);
+  if (!Number.isInteger(bars) || bars < 1 || bars > 8) throw new Error('Random harmony needs 1 to 8 bars.');
+  const sample = () => {
+    const value = random();
+    if (!Number.isFinite(value) || value < 0 || value >= 1) throw new Error('Random source must return a value from 0 up to, but not including, 1.');
+    return value;
+  };
   let previous = -1;
   return Array.from({ length: bars }, () => {
-    const choices = Array.from({ length: 7 }, (_, degree) => degree).filter(degree => degree !== previous);
-    const sample = random();
-    if (!Number.isFinite(sample) || sample < 0 || sample >= 1) throw new Error('Random source must return a value from 0 up to, but not including, 1.');
-    const degree = choices[Math.floor(sample * choices.length)];
+    const choices = Array.from({ length: 6 }, (_, degree) => degree).filter(degree => degree !== previous);
+    const degree = choices[Math.floor(sample() * choices.length)];
     previous = degree;
-    const root = (tonic + scale[degree]) % 12;
-    const intervals = Array.from({ length: 7 }, (_, index) =>
-      (scale[(degree + index) % 7] - scale[degree] + 12) % 12);
-    const diminished = intervals[4] === 6;
-    const minor = intervals[2] === 3;
-    const chordIntervals = [0, intervals[2], intervals[4], intervals[6]];
-    return { root, intervals, minor, chordIntervals,
-      name: names[root] + (diminished ? 'm7b5' : minor ? 'm7' : intervals[6] === 11 ? 'maj7' : '7') };
+    const color = sample();
+    const kind = color < .5 ? 'triad' : color < .9 ? 'seventh' : color < .95 ? 'ninth' : 'sus4';
+    return diatonicChord(key, degree, kind);
   });
 }
 
@@ -247,7 +254,10 @@ function reharmonize(notes, harmony, barTicks, ppq, denominator) {
       Math.abs(value - interval) < Math.abs(sourceScale[best] - interval) ? index : best, 0);
     if (interval === 10 || interval === 11) degree = 6;
     const shift = (destination.root - sourceRoot + 18) % 12 - 6;
-    let pitch = note.pitch + shift + destination.intervals[degree] - interval;
+    const tones = destination.voicingIntervals ?? destination.chordIntervals;
+    const targetInterval = note.part === 'chords' && tones && [0, 2, 4, 6].includes(degree) ?
+      tones[Math.min(degree / 2, tones.length - 1)] : destination.intervals[degree];
+    let pitch = note.pitch + shift + targetInterval - interval;
     while (pitch < 0) pitch += 12;
     while (pitch > 127) pitch -= 12;
     return { ...note, pitch };
@@ -318,10 +328,10 @@ export function buildExercise(style, { section = 0, bars = 4, focus = 'full', le
         drumLayer(note, level, style.ppq, meter)));
       const candidatesWithTier = candidates.filter(note => note.part !== 'drums').map(note => {
         const root = changes.filter(change => change.tick <= note.tick).at(-1)?.chord.root ?? note.yamaha?.sourceRoot ?? fallbackRoot;
-        return { ...note, tier: noteTier(note, root, style.ppq, meter.denominator) };
+        return { ...note, tier: pitchedNoteTier(note, root, style.ppq, meter.denominator) };
       });
       candidatesWithTier.sort((a, b) => compareExerciseNotes(a, b, style.ppq, meter.denominator));
-      const quotas = barLevelQuotas(candidatesWithTier, style.ppq, meter.denominator);
+      const quotas = barLevelQuotas(candidatesWithTier);
       const count = quotas[level - 1];
       target.push(...candidatesWithTier.slice(0, count).map(({ tier, ...note }) => note));
     }

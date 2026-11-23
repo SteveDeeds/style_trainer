@@ -108,8 +108,13 @@ test('unsupported permission queries and permission failures leave manual connec
   const first = harness();
   await first.controller.connect();
   const next = harness({ storage: first.storage });
-  next.navigator.permissions.query = async () => { throw new Error('Unsupported permission descriptor'); };
-  await assert.rejects(next.controller.autoReconnect(), /Use Connect MIDI.*Unsupported/);
+  const cause = new Error('Unsupported permission descriptor');
+  next.navigator.permissions.query = async () => { throw cause; };
+  await assert.rejects(next.controller.autoReconnect(), error => {
+    assert.match(error.message, /Use Connect MIDI.*Unsupported/);
+    assert.equal(error.cause, cause);
+    return true;
+  });
   assert.equal(next.requests.length, 0);
   await next.controller.connect();
   assert.equal(next.controller.input.id, 'input');

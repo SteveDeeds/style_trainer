@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('dev', 'build', 'publish', 'preview', 'test', 'install')]
+    [ValidateSet('dev', 'build', 'publish', 'preview', 'test', 'lint', 'install')]
     [string]$Action = 'dev'
 )
 

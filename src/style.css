@@ -49,13 +49,18 @@ input[type=number] {
 }
 .brand-light { font-weight: 400; color: #b2c2ce; }
 .brand small { display: none; }
-.header-actions { display: flex; align-items: center; gap: 8px; }
-.header-button, .help-button {
+.header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.header-button {
   border: 1px solid #536477; background: #1d2e40; border-radius: 6px;
   color: #fff; min-height: 34px; padding: 6px 11px; font-size: 12px;
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
 }
-.help-button { width: 34px; padding: 0; font-weight: 700; }
-.readiness { color: #aee6d7; font-size: 10px; margin-left: 7px; }
+.connection-icons { display: inline-flex; align-items: center; gap: 5px; }
+.connection-icon { display: inline-flex; color: #aee6d7; }
+.connection-icon.disconnected { color: #ff8991; }
+.connection-icon:not(.disconnected) .connection-slash { display: none; }
+.piano-black-keys { fill: #101b2c; }
+.connection-icon.disconnected .piano-black-keys { fill: currentColor; }
 main { max-width: 1360px; margin: auto; padding: 8px 20px 110px; }
 .style-strip {
   display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px;
@@ -240,6 +245,10 @@ dialog p, .harmony-popover p { font-size: 13px; line-height: 1.65; margin-top: 1
   max-height: calc(100dvh - 150px); padding: 24px 28px;
 }
 .mastery-overview { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 16px 0; }
+.progress-account { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.progress-account h3 { margin: 0; }
+.progress-account p { margin: 8px 0; }
+.progress-account label { display: flex; align-items: start; gap: 8px; }
 .mastery-stat-card {
   background: #f4f7f9; border: 1px solid var(--border); border-radius: 8px;
   padding: 10px 8px; text-align: center; display: flex; flex-direction: column; gap: 2px;
@@ -372,7 +381,6 @@ dialog p, .harmony-popover p { font-size: 13px; line-height: 1.65; margin-top: 1
   .site-header { flex-wrap: wrap; padding: 8px 12px; }
   .header-actions { gap: 5px; }
   .header-button { font-size: 11px; padding-inline: 8px; }
-  .readiness { display: block; margin: 2px 0 0; }
   main { padding: 10px 10px 145px; }
   .style-title { width: 100%; justify-content: space-between; }
   .focus-label { width: 100%; }

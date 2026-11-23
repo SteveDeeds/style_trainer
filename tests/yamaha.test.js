@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { parseCasm, sourceHarmony, transposeYamaha } from '../src/yamaha.js';
 import { parseMidi } from '../src/midi.js';
-import { buildExercise, pitchName, practiceExercise, randomHarmony, LoopScore } from '../src/training.js';
+import { buildExercise, diatonicChord, pitchName, practiceExercise, LoopScore } from '../src/training.js';
 
 const chunk = (tag, data) => {
   const header = Buffer.alloc(8);
@@ -30,9 +30,23 @@ const ctb2 = (channel, ntt) => {
   data.set([0, ntt, 11, 0, 127, 1], 34);
   return chunk('Ctb2', data);
 };
-const am7 = randomHarmony('C', 1, () => 5 / 7)[0];
+const am7 = diatonicChord('C', 5);
 const majorKeys = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
 const majorIntervals = [0, 2, 4, 5, 7, 9, 11];
+
+test('Chord NTT voices honor triad, ninth and sus4 colors for Root Trans and Root Fixed', () => {
+  for (const ntr of [0, 1]) {
+    const policy = parseCasm(casm([ctab(11, { ntr, ntt: 2 })]), 0)[0].channels[11];
+    for (const [kind, expected] of [
+      ['triad', [0, 4, 7]], ['seventh', [0, 4, 7, 11]],
+      ['ninth', [0, 2, 4, 11]], ['sus4', [0, 5, 7]],
+    ]) {
+      const chord = diatonicChord('C', 0, kind);
+      const pitches = [60, 64, 67, 71].map(pitch => transposeYamaha({ pitch, yamaha: policy }, chord));
+      assert.deepEqual([...new Set(pitches.map(pitch => pitch % 12))].sort((a, b) => a - b), expected, `${ntr} / ${kind}`);
+    }
+  }
+});
 
 test('CASM source root/chord, channel routing and NTR/NTT use documented offsets', () => {
   const bytes = casm([sectionNames('Main A,Main B'), ctab(3, { destination: 10, root: 2, chord: 10, ntr: 1, ntt: 2, highKey: 7, low: 28, high: 60 })]);
@@ -66,7 +80,7 @@ test('Root Trans Bass and Melody adapt source degrees to destination harmony', (
     const [group] = parseCasm(casm([sectionNames('Main A'), ctab(10, { ntt })]), 0);
     const policy = group.channels[10];
     assert.deepEqual([24, 28, 31, 33].map(pitch => transposeYamaha({ pitch, yamaha: policy }, am7)), [33, 36, 40, 41]);
-    const fmaj7 = randomHarmony('C', 1, () => 3 / 7)[0];
+    const fmaj7 = diatonicChord('C', 3);
     assert.deepEqual([48, 52, 55, 57].map(pitch => transposeYamaha({ pitch, yamaha: policy }, fmaj7)), [53, 57, 60, 62]);
     const source = sourceHarmony(policy);
     assert.deepEqual([24, 25, 28, 31, 33, 35, 36].map(pitch => transposeYamaha({ pitch, yamaha: policy }, source)),
@@ -86,14 +100,14 @@ test('Bass and Melody follow every C-major mode, including sevenths and diminish
   for (const ntt of [1, 3]) {
     const policy = parseCasm(casm([ctab(10, { ntt })]), 0)[0].channels[10];
     for (const [degree, pitches] of expected.entries()) {
-      const destination = randomHarmony('C', 1, () => degree / 7)[0];
+      const destination = diatonicChord('C', degree);
       assert.deepEqual([48, 50, 52, 53, 55, 57, 59].map(pitch =>
         transposeYamaha({ pitch, yamaha: policy }, destination)), pitches, destination.name);
     }
   }
 });
 test('Bass and Melody convert non-C minor sources back to major and retain chromatic offsets', () => {
-  const cmaj7 = randomHarmony('C', 1, () => 0)[0];
+  const cmaj7 = diatonicChord('C', 0);
   for (const ntt of [1, 3]) {
     const policy = parseCasm(casm([ctab(10, { root: 2, chord: 10, ntt })]), 0)[0].channels[10];
     assert.deepEqual([38, 40, 41, 43, 45, 46, 48, 50].map(pitch =>
@@ -121,7 +135,7 @@ test('Bass and Melody preserve authored chromatic offsets over every chord in al
     ];
     for (const [tonic, key] of majorKeys.entries()) {
       for (let degree = 0; degree < 7; degree++) {
-        const chord = randomHarmony(key, 1, () => degree / 7)[0];
+        const chord = diatonicChord(key, degree);
         for (const note of chromaticNotes) {
           const expected = (tonic + majorIntervals[(degree + note.degree) % 7] + 1) % 12;
           const actual = transposeYamaha({ pitch: note.pitch, yamaha: policy }, chord);
@@ -136,9 +150,9 @@ test('Root Fixed Chord keeps piano register, drums and bypass stay unchanged', (
   const [group] = parseCasm(casm([sectionNames('Main A'), ctab(13, { ntr: 1, ntt: 2 }), ctab(12, { ntr: 1, ntt: 1 }),
     ctab(11, { ntr: 1, ntt: 3 }),
     ctab(9), ctab(15, { ntt: 0 })]), 0);
-  const fmaj7 = randomHarmony('C', 1, () => 3 / 7)[0];
+  const fmaj7 = diatonicChord('C', 3);
   assert.deepEqual([60, 64, 67].map(pitch => transposeYamaha({ pitch, yamaha: group.channels[13] }, fmaj7)), [60, 64, 69]);
-  const g = randomHarmony('C', 1, () => 4 / 7)[0];
+  const g = diatonicChord('C', 4);
   assert.deepEqual([48, 52, 55].map(pitch => transposeYamaha({ pitch, yamaha: group.channels[12] }, g)), [43, 47, 50]);
   assert.deepEqual([48, 52, 55].map(pitch => transposeYamaha({ pitch, yamaha: group.channels[11] }, g)), [43, 47, 50]);
   for (const pitch of [33, 36, 37, 42]) assert.equal(transposeYamaha({ pitch, yamaha: group.channels[9] }, am7), pitch);
@@ -146,8 +160,8 @@ test('Root Fixed Chord keeps piano register, drums and bypass stay unchanged', (
 });
 test('High Key folds by destination root and limits move by octaves, not clamping pitch classes', () => {
   const [group] = parseCasm(casm([sectionNames('Main A'), ctab(10, { highKey: 5, low: 36, high: 60 })]), 0);
-  const f = randomHarmony('C', 1, () => 3 / 7)[0];
-  const g = randomHarmony('C', 1, () => 4 / 7)[0];
+  const f = diatonicChord('C', 3);
+  const g = diatonicChord('C', 4);
   assert.equal(transposeYamaha({ pitch: 48, yamaha: group.channels[10] }, f), 53);
   assert.equal(transposeYamaha({ pitch: 48, yamaha: group.channels[10] }, g), 43);
   assert.equal(transposeYamaha({ pitch: 24, yamaha: group.channels[10] }, f), 41);
@@ -206,7 +220,7 @@ test('minor-family NTTs preserve their documented alteration degrees', () => {
   assert.equal(transposeYamaha({ pitch: 67, yamaha: fifthVariation }, augmented), 73);
 });
 test('RTR pitch shift and pitch-shift-to-root create explicit sustained-note changes', () => {
-  const fmaj7 = randomHarmony('C', 1, () => 3 / 7)[0];
+  const fmaj7 = diatonicChord('C', 3);
   const policy = {
     channel: 3, destination: 3, name: 'Part', sourceRoot: 0, sourceChord: 2, format: 'Ctb2',
     lowBoundary: 0, highBoundary: 127,
@@ -305,7 +319,7 @@ test('RocknRoll all sections: diatonic parts stay in all 12 major keys and Bypas
         let checked = 0;
         let bypassChecked = 0;
         for (let degree = 0; degree < 7; degree++) {
-          const chord = randomHarmony(key, 1, () => degree / 7)[0];
+          const chord = diatonicChord(key, degree);
           const expectedChord = [0, 2, 4, 6].map(offset =>
             (majorIntervals[(degree + offset) % 7] - majorIntervals[degree] + 12) % 12);
           assert.equal(chord.root, keyPitches[degree], `${key}: chord root ${degree + 1}`);

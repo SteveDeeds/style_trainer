@@ -2,6 +2,13 @@
 	"version": "2.0.0",
 	"tasks": [
 		{
+			"label": "Style Trainer: lint",
+			"type": "shell",
+			"command": "powershell",
+			"args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\scripts\\run.ps1", "lint"],
+			"problemMatcher": []
+		},
+		{
 			"label": "Style Trainer: public build",
 			"type": "shell",
 			"command": "powershell",

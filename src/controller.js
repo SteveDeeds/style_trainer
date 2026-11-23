@@ -59,7 +59,7 @@ export class MidiController {
       await this.connect();
       return true;
     } catch (error) {
-      throw new Error(`Could not reconnect MIDI automatically. Use Connect MIDI to retry: ${error.message}`);
+      throw new Error(`Could not reconnect MIDI automatically. Use Connect MIDI to retry: ${error.message}`, { cause: error });
     }
   }
   async connect() {

@@ -148,10 +148,11 @@ const normalizeState = parsed => ({
   stats: { ...emptyStats(), ...(parsed?.stats || {}) },
 });
 
-export function loadMastery(storage = globalThis.localStorage) {
+export function loadMastery(storage = globalThis.localStorage, key = STORAGE_KEY) {
   try {
-    const current = storage?.getItem ? storage.getItem(STORAGE_KEY) : null;
+    const current = storage?.getItem ? storage.getItem(key) : null;
     if (current) return normalizeState(JSON.parse(current));
+    if (key !== STORAGE_KEY) return initialMasteryState();
     const legacy = storage?.getItem ? storage.getItem(LEGACY_STORAGE_KEY) : null;
     if (!legacy) return initialMasteryState();
     const parsed = JSON.parse(legacy);
@@ -164,10 +165,10 @@ export function loadMastery(storage = globalThis.localStorage) {
   }
 }
 
-export function saveMastery(state, storage = globalThis.localStorage) {
+export function saveMastery(state, storage = globalThis.localStorage, key = STORAGE_KEY) {
   try {
     if (!storage?.setItem) return false;
-    storage.setItem(STORAGE_KEY, JSON.stringify(normalizeState(state)));
+    storage.setItem(key, JSON.stringify(normalizeState(state)));
     return true;
   } catch {
     return false;
@@ -261,6 +262,7 @@ export function recordLoopToMastery(state, {
   maxLevel = 4,
   score = 0,
   bpm = 96,
+  counterId = null,
   ...context
 }) {
   if (!styleName || !state) return { mastery: state, unlocked: [] };
@@ -277,7 +279,15 @@ export function recordLoopToMastery(state, {
   if (score >= 100) {
     style.levels[level].has100 = true;
     style.hasEver100 = true;
-    state.stats.total100Loops = (state.stats.total100Loops || 0) + 1;
+    if (counterId) {
+      state.stats.legacy100Loops ??= state.stats.total100Loops || 0;
+      state.stats.perfectLoops ||= {};
+      state.stats.perfectLoops[counterId] = (state.stats.perfectLoops[counterId] || 0) + 1;
+      state.stats.total100Loops = state.stats.legacy100Loops +
+        Object.values(state.stats.perfectLoops).reduce((sum, count) => sum + count, 0);
+    } else {
+      state.stats.total100Loops = (state.stats.total100Loops || 0) + 1;
+    }
   }
   state.stats.consecutiveOver80 = score >= 80 ? (state.stats.consecutiveOver80 || 0) + 1 : 0;
   if (bpm >= 140 && score >= 90) state.stats.highVelocity = true;

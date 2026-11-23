@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDemo, parseMidi } from '../src/midi.js';
-import { buildExercise, buildStylePreview, groupNotes, inferChord, initialHarmony, inputFeedback, LAYERS, LoopScore, medianTimingOffset, practiceExercise, Progression, randomHarmony, styleTracks, targetGroupAt, trackIdOf } from '../src/training.js';
+import { buildExercise, buildStylePreview, diatonicChord, groupNotes, inferChord, initialHarmony, inputFeedback, LAYERS, LoopScore, medianTimingOffset, practiceExercise, Progression, randomHarmony, styleTracks, targetGroupAt, trackIdOf } from '../src/training.js';
 import { Transport } from '../src/transport.js';
 import { MidiController, preferredMidiPort } from '../src/controller.js';
 import { AudioEngine, monitorNote } from '../src/audio.js';
-import { loadMastery, saveMastery, recordLoopToMastery, recordAdvancementToMastery, evaluateTrophies, TROPHIES } from '../src/mastery.js';
+import { loadMastery, recordLoopToMastery, recordAdvancementToMastery, evaluateTrophies } from '../src/mastery.js';
 
 test('style preview uses four full-density bars of C G Am F with untransposed drums', () => {
   const style = createDemo();
@@ -21,7 +21,7 @@ test('style preview uses four full-density bars of C G Am F with untransposed dr
 });
 
 test('loaded Yamaha styles start with a C-major progression while MIDI keeps source harmony', () => {
-  const samples = [0, 1 / 7, 2 / 7, 3 / 7];
+  const samples = [0, .5, 1 / 6, .5, 2 / 6, .5, 3 / 6, .5];
   const styleHarmony = initialHarmony({ sourceType: 'style' }, 4, () => samples.shift());
   assert.deepEqual(styleHarmony.map(chord => chord.name), ['Cmaj7', 'Dm7', 'Em7', 'Fmaj7']);
   assert.equal(initialHarmony({ sourceType: 'midi' }, 4, () => 0), null);
@@ -208,24 +208,100 @@ test('practice tracks distinguish channels in format-0 styles and never offer fu
   assert.ok(tracks.every(track => track.name.includes(`Ch ${track.channel + 1}`)));
   assert.deepEqual(tracks.map(track => track.part), ['bass', 'chords', 'drums']);
 });
-test('random harmony generates major/minor/diminished chords in major and natural minor keys', () => {
-  for (const key of ['C', 'Am', 'F#', 'Bb', 'Cb']) {
-    let index = 0;
-    const chords = randomHarmony(key, 8, () => (index++ % 7) / 7);
-    assert.equal(chords.length, 8);
-    assert.ok(chords.every(chord => chord.intervals[0] === 0));
-    assert.ok(chords.slice(1).every((chord, i) => chord.root !== chords[i].root));
+test('track names appear only for tracks with a single channel, regardless of note count', () => {
+  const style = createDemo();
+  style.notes.forEach(note => { note.trackName = '  Groove\0  '; });
+  const named = styleTracks(style);
+  assert.equal(named.length, 3);
+  assert.ok(named.every(track => track.name.startsWith('Groove · ')));
+  style.notes.forEach(note => { note.track = 0; });
+  const shared = styleTracks(style);
+  assert.deepEqual(shared.map(track => track.id), ['0:1', '0:2', '0:9']);
+  assert.ok(shared.every(track => !track.name.startsWith('Groove · ')));
+});
+test('random harmony chooses exactly the first six scale roots without immediate repeats', () => {
+  const keys = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B', 'Cb'];
+  for (const key of keys.flatMap(key => [key, `${key}m`])) {
+    const allowed = Array.from({ length: 6 }, (_, degree) => diatonicChord(key, degree));
+    for (let degree = 0; degree < 6; degree++) {
+      const samples = [degree / 6, .5];
+      assert.deepEqual(randomHarmony(key, 1, () => samples.shift())[0], allowed[degree]);
+      const chords = randomHarmony(key, 8, () => degree / 6);
+      assert.equal(chords.length, 8);
+      assert.ok(chords.every(chord => allowed.some(candidate => candidate.root === chord.root)));
+      assert.ok(chords.slice(1).every((chord, i) => chord.root !== chords[i].root));
+    }
+    const samples = [1 - Number.EPSILON, .5];
+    assert.deepEqual(randomHarmony(key, 1, () => samples.shift())[0], allowed[5]);
   }
-  assert.equal(randomHarmony('C', 1, () => 1 / 7)[0].name, 'Dm7');
-  assert.equal(randomHarmony('C', 1, () => 6 / 7)[0].name, 'Bm7b5');
-  assert.equal(randomHarmony('Am', 1, () => 1 / 7)[0].name, 'Bm7b5');
+  assert.deepEqual(Array.from({ length: 6 }, (_, degree) => {
+    const samples = [degree / 6, .5];
+    return randomHarmony('C', 1, () => samples.shift())[0].name;
+  }),
+    ['Cmaj7', 'Dm7', 'Em7', 'Fmaj7', 'G7', 'Am7']);
+  const samples = [1 / 6, .5];
+  assert.equal(randomHarmony('Am', 1, () => samples.shift())[0].name, 'Bm7b5');
+});
+test('chord color thresholds give exactly 50/40/5/5 odds on a compatible root', () => {
+  const counts = { C: 0, Cmaj7: 0, Cmaj9: 0, Csus4: 0 };
+  for (let index = 0; index < 1000; index++) {
+    const samples = [0, (index + .5) / 1000];
+    counts[randomHarmony('C', 1, () => samples.shift())[0].name]++;
+  }
+  assert.deepEqual(counts, { C: 500, Cmaj7: 400, Cmaj9: 50, Csus4: 50 });
+  for (const [color, name] of [[0, 'C'], [.5, 'Cmaj7'], [.9, 'Cmaj9'], [.95, 'Csus4']]) {
+    const samples = [0, color];
+    assert.equal(randomHarmony('C', 1, () => samples.shift())[0].name, name);
+  }
+});
+test('color chords stay in key and incompatible ninths or suspensions become sevenths', () => {
+  for (const key of ['C', 'F#', 'Bb', 'Cb', 'Am', 'C#m', 'Ebm']) {
+    const tonic = diatonicChord(key, 0);
+    const keyPitches = tonic.intervals.map(interval => (tonic.root + interval) % 12);
+    for (let degree = 0; degree < 6; degree++) {
+      for (const [color, kind] of [[0, 'triad'], [.5, 'seventh'], [.9, 'ninth'], [.95, 'sus4']]) {
+        const samples = [degree / 6, color];
+        const chord = randomHarmony(key, 1, () => samples.shift())[0];
+        assert.deepEqual(chord, diatonicChord(key, degree, kind));
+        assert.ok(chord.chordIntervals.every(interval => keyPitches.includes((chord.root + interval) % 12)));
+      }
+    }
+  }
+  assert.equal(diatonicChord('C', 2, 'ninth').name, 'Em7');
+  assert.equal(diatonicChord('C', 3, 'sus4').name, 'Fmaj7');
+  assert.equal(diatonicChord('Am', 1, 'ninth').name, 'Bm7b5');
+});
+test('MIDI chord playback sounds triads, sevenths, ninths and sus4 without adding notes or changing drums', () => {
+  const style = createDemo();
+  const before = structuredClone(style);
+  const original = buildExercise(style, { trackId: '2:2', level: 4 });
+  for (const [kind, expected] of [
+    ['triad', [0, 4, 7]], ['seventh', [0, 4, 7, 11]],
+    ['ninth', [0, 2, 4, 11]], ['sus4', [0, 5, 7]],
+  ]) {
+    const harmony = Array.from({ length: 4 }, () => diatonicChord('C', 0, kind));
+    const changed = buildExercise(style, { trackId: '2:2', level: 4, harmony });
+    const first = [...new Set(changed.target.filter(note => note.tick === 0).map(note => note.pitch % 12))].sort((a, b) => a - b);
+    assert.deepEqual(first, expected, kind);
+    assert.equal(changed.target.length, original.target.length);
+    assert.deepEqual(changed.backing.filter(note => note.part === 'drums'), original.backing.filter(note => note.part === 'drums'));
+  }
+  assert.deepEqual(style, before);
+});
+test('random harmony validates keys, bar counts and every random sample', () => {
   assert.throws(() => randomHarmony('Unknown', 4), /known/);
-  assert.throws(() => randomHarmony('C', 4, () => 1), /Random source/);
+  for (const invalid of [1, -1, NaN, Infinity]) {
+    assert.throws(() => randomHarmony('C', 4, () => invalid), /Random source/);
+    const samples = [0, invalid];
+    assert.throws(() => randomHarmony('C', 4, () => samples.shift()), /Random source/);
+  }
+  for (const bars of [0, 9, 1.5, NaN]) assert.throws(() => randomHarmony('C', bars), /1 to 8/);
 });
 test('randomization changes pitched tracks together before density filtering and leaves drums/source intact', () => {
   const style = createDemo();
   const before = structuredClone(style);
-  const harmony = randomHarmony('C', 4, () => 1 / 7);
+  let sampleIndex = 0;
+  const harmony = randomHarmony('C', 4, () => sampleIndex++ % 2 ? .5 : 1 / 6);
   const original = buildExercise(style, { trackId: '1:1', level: 4 });
   const changed = buildExercise(style, { trackId: '1:1', level: 4, harmony });
   const combined = exercise => [...exercise.target, ...exercise.backing].sort((a, b) => a.tick - b.tick || a.track - b.track || a.pitch - b.pitch);
@@ -251,7 +327,8 @@ test('randomization changes pitched tracks together before density filtering and
 });
 test('repeated sections are reharmonized once and dominant sevenths retain their chord role', () => {
   const style = createDemo();
-  const harmony = randomHarmony('C', 8, () => 1 / 7);
+  let sampleIndex = 0;
+  const harmony = randomHarmony('C', 8, () => sampleIndex++ % 2 ? .5 : 1 / 6);
   const short = buildExercise(style, { trackId: '2:2', level: 4, harmony: harmony.slice(0, 4) });
   const repeated = buildExercise(style, { trackId: '2:2', level: 4, bars: 8, harmony });
   assert.deepEqual(repeated.target.filter(note => note.tick < short.durationTicks), short.target);

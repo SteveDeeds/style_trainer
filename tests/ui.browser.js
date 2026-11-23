@@ -1037,6 +1037,83 @@ export async function verifySavedSounds() {
   } finally { await clearSavedSounds(); }
 }
 
+export async function verifyHeaderConnections() {
+  const $ = id => document.getElementById(id);
+  const checks = [];
+  const check = (condition, message) => {
+    if (!condition) throw new Error(`Header regression: ${message}`);
+    checks.push(message);
+  };
+  const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+  const originalOutput = MidiController.prototype.setOutput;
+  const originalVolume = AudioEngine.prototype.setVolume;
+  let controller, audio;
+  MidiController.prototype.setOutput = function() { controller = this; };
+  AudioEngine.prototype.setVolume = function() { audio = this; };
+  $('midi-output').dispatchEvent(new Event('change'));
+  $('volume').dispatchEvent(new Event('input'));
+  MidiController.prototype.setOutput = originalOutput;
+  AudioEngine.prototype.setVolume = originalVolume;
+  check(controller && audio, 'Uses the app MIDI and audio instances');
+  const original = { input: controller.input, font: audio.soundfont, preview: $('preview').checked };
+  const setPreview = value => {
+    $('preview').checked = value;
+    $('preview').dispatchEvent(new Event('change'));
+  };
+  const unavailable = id => $(id).classList.contains('disconnected') &&
+    getComputedStyle($(id).querySelector('.connection-slash')).display !== 'none';
+  try {
+    $('stop').click();
+    check($('open-mastery').textContent === 'Mastery' && $('open-style').textContent === 'style',
+      'Header labels are compact');
+    audio.soundfont = null;
+    controller.input = null;
+    controller.onChange();
+    setPreview(false);
+    await tick();
+    check(unavailable('audio-connection') && unavailable('midi-connection'), 'Unavailable audio and MIDI have visible slashes');
+    const [red, green, blue] = getComputedStyle($('audio-connection')).color.match(/\d+/g).map(Number);
+    check(red > green && red > blue, 'Unavailable icons are red');
+    check(getComputedStyle($('midi-connection').querySelector('.piano-black-keys rect')).fill ===
+      getComputedStyle($('midi-connection')).color, 'Disconnected piano raised keys are red');
+    check(getComputedStyle($('midi-connection').querySelector('.piano-outline rect')).fill === 'none',
+      'Piano natural-key areas are transparent');
+    audio.soundfont = 1;
+    setPreview(false);
+    await tick();
+    check(!$('audio-connection').classList.contains('disconnected') &&
+      getComputedStyle($('audio-connection').querySelector('.connection-slash')).display === 'none',
+    'Loaded SoundFont shows an unslashed speaker');
+    audio.soundfont = null;
+    setPreview(true);
+    controller.input = { id: 'header-test-midi', name: 'Test keyboard' };
+    controller.onChange();
+    await tick();
+    check(!$('audio-connection').classList.contains('disconnected') &&
+      !$('midi-connection').classList.contains('disconnected'), 'Preview and MIDI input show available connection icons');
+    const keyColor = getComputedStyle($('midi-connection').querySelector('.piano-black-keys rect')).fill;
+    check(keyColor.match(/\d+/g).map(Number).every(channel => channel < 50), 'Connected piano raised keys are black');
+    check($('open-devices').getAttribute('aria-label').includes('Preview audio') &&
+      $('open-devices').getAttribute('aria-label').includes('MIDI connected'), 'Connection state has accessible descriptions');
+    controller.input = null;
+    controller.onChange();
+    await tick();
+    check(unavailable('midi-connection'), 'Disconnected MIDI returns to the slashed keyboard');
+    $('open-mastery').click();
+    $('help').click();
+    $('help-dialog').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    check(!$('help-dialog').open && $('mastery-dialog').open, 'Closing the relocated practice guide keeps Mastery open');
+    $('mastery-dialog').close();
+    return checks;
+  } finally {
+    audio.soundfont = original.font;
+    controller.input = original.input;
+    setPreview(original.preview);
+    controller.onChange();
+    await tick();
+  }
+}
+
 export async function verifyPublicUI() {
   const $ = id => document.getElementById(id);
   const waitFor = async predicate => {
@@ -1064,7 +1141,8 @@ export async function verifyPublicUI() {
   check($('stop').getAttribute('aria-pressed') === 'true', 'Stop cancels deferred transport start');
   $('play').click();
   await waitFor(() => $('play').getAttribute('aria-pressed') === 'true');
-  check($('device-summary').textContent.includes('Preview'), 'Explicit Preview plays with honest readiness');
+  check(!$('audio-connection').classList.contains('disconnected') &&
+    $('audio-connection').getAttribute('aria-label').includes('Preview'), 'Explicit Preview plays with honest readiness');
   $('stop').click();
   $('preview').checked = false;
   $('preview').dispatchEvent(new Event('change'));

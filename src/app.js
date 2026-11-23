@@ -13,7 +13,8 @@ import { filterStyleRows, readRecentStyles, rememberRecentStyle, styleEntryKey, 
 import { assetUrl } from './assets.js';
 import { clearSavedSounds, downloadSounds, readSavedSounds, saveSounds, validateStarter } from './soundfont-cache.js';
 import { folderPermission, forgetStyleFolder, readLastStyle, readStyleAnalysis, readStyleEntry, readStyleFolder, saveLastStyle, saveStyleAnalysis, saveStyleFolder, scanStyleFolder, stylesFromFiles } from './style-folder.js';
-import { buildMasteryView, leafProgress, loadMastery, qualifiesForDetailedMastery, recordAdvancementToMastery, recordLoopToMastery, registerStyleCatalog, saveMastery, TROPHIES } from './mastery.js';
+import { buildMasteryView, evaluateTrophies, leafProgress, loadMastery, qualifiesForDetailedMastery, recordAdvancementToMastery, recordLoopToMastery, registerStyleCatalog, saveMastery, TROPHIES } from './mastery.js';
+import { ProgressSync } from './progress-sync.js';
 
 const icons = {
   play: '<path d="m8 5 11 7-11 7Z"/>',
@@ -22,12 +23,25 @@ const icons = {
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
   loop: '<path d="M19 8a8 8 0 0 0-13-2L3 9m0-5v5h5m-3 7a8 8 0 0 0 13 2l3-3m0 5v-5h-5"/>',
   upload: '<path d="M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5"/>',
+  speaker: '<path d="m11 5-5 4H3v6h3l5 4Z"/><path d="M15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/><path class="connection-slash" d="m3 3 18 18"/>',
+  keyboard: '<g class="piano-outline"><rect x="3" y="3" width="18" height="18" fill="none"/><path d="M9 3v18m6-18v18"/></g><g class="piano-black-keys" stroke="currentColor" stroke-width="1"><rect x="7.5" y="3" width="3" height="10"/><rect x="13.5" y="3" width="3" height="10"/></g><path class="connection-slash" d="m3 3 18 18"/>',
 };
 const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true">${icons[name]}</svg>`;
 document.querySelector('#app').innerHTML = `
   <header class="site-header">
     <a class="brand" href="./" aria-label="Style Trainer home"><span class="brand-mark">≋</span><span>style<span class="brand-light">trainer</span><small>FIND YOUR GROOVE</small></span></a>
-    <div class="header-actions"><button id="open-mastery" class="header-button" aria-haspopup="dialog">🏆 Mastery & Trophies <span id="trophy-count-badge" class="readiness"></span></button><button id="open-style" class="header-button" aria-haspopup="dialog">Change style</button><button id="open-devices" class="header-button" aria-haspopup="dialog">Devices & audio <span id="device-summary" class="readiness"></span></button><button id="help" class="help-button" aria-label="Open practice guide">?</button></div>
+    <div class="header-actions">
+      <button id="open-mastery" class="header-button" aria-haspopup="dialog">Mastery</button>
+      <button id="open-style" class="header-button" aria-haspopup="dialog">style</button>
+      <button id="open-devices" class="header-button" aria-haspopup="dialog">Devices & Audio
+        <span id="device-summary" class="connection-icons">
+          <span id="audio-connection" class="connection-icon disconnected" role="img" aria-label="Audio not ready" title="Audio not ready">${icon('speaker')}</span>
+          <span id="midi-connection" class="connection-icon disconnected" role="img" aria-label="MIDI disconnected" title="MIDI disconnected">${icon('keyboard')}</span>
+        </span>
+      </button>
+      <button id="header-account" class="header-button" aria-haspopup="dialog" aria-controls="mastery-dialog" disabled>login</button>
+      <button id="header-logout" class="header-button" hidden>logout</button>
+    </div>
   </header>
   <main>
     <section class="style-strip" aria-label="Exercise settings">
@@ -104,7 +118,7 @@ document.querySelector('#app').innerHTML = `
     <p>Looking for styles? Visit <a href="https://www.jjazzlab.org/en/resources/" target="_blank" rel="noopener noreferrer">JJazzLab's style resources</a>. Check the source's terms, download and extract files on your device, then import an individual .sty, .prs or .sst here. Style Trainer does not distribute or automatically download that collection.</p>
   </dialog>
   <dialog id="devices-dialog" class="setup-drawer" aria-labelledby="devices-dialog-title">
-    <div class="dialog-heading"><h2 id="devices-dialog-title">Devices & audio</h2><button data-close="devices-dialog" aria-label="Close devices and audio">×</button></div>
+    <div class="dialog-heading"><h2 id="devices-dialog-title">Devices & Audio</h2><button data-close="devices-dialog" aria-label="Close devices and audio">×</button></div>
     <p class="drawer-notice" data-notice role="status"></p>
     <div class="controller-top"><span id="input-status" class="tiny-tag">NO MIDI INPUT</span><button id="connect-midi" class="small-button">Connect MIDI</button></div>
         <div class="device-selectors"><label>Input <select id="midi-input" aria-label="MIDI input"><option value="">On-screen only</option></select></label><label>LED output <select id="midi-output" aria-label="MIDI LED output"><option value="">Off</option></select></label></div>
@@ -140,12 +154,25 @@ document.querySelector('#app').innerHTML = `
     <label>Progression key <select id="harmony-key" aria-label="Chord progression key">${['Cb', 'Gb', 'Db', 'Ab', 'Eb', 'Bb', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#', 'Abm', 'Ebm', 'Bbm', 'Fm', 'Cm', 'Gm', 'Dm', 'Am', 'Em', 'Bm', 'F#m', 'C#m', 'G#m', 'D#m', 'A#m'].map(key => `<option value="${key}">${key.endsWith('m') ? key.slice(0, -1) + ' minor' : key + ' major'}</option>`).join('')}</select></label>
     <p id="harmony-summary">Original harmony</p>
     <div class="drawer-actions"><button id="randomize-chords" class="small-button">Randomize chords</button><button id="restore-chords" class="small-button" disabled>Restore harmony</button></div>
-    <p>One chord per bar. Changing harmony resets the qualifying-loop count, not unlocked levels. Full-pattern randomized exercises qualify for speed and level advancement.</p>
+    <p>Roots on scale degrees 1–6: 50% triads, 40% sevenths, 5% ninths, 5% sus4. Ninths and sus4 use a seventh instead if they would leave the key. One chord per bar. Changing harmony resets the qualifying-loop count, not unlocked levels. Full-pattern randomized exercises qualify for speed and level advancement.</p>
   </section>
   <footer class="transport-shell"><div class="transport-inner"><span id="transport-caption" class="transport-caption">Start with a little listening.</span><nav class="transport" aria-label="Transport and practice modes"><button id="play" class="mode-button play-button" aria-pressed="false">${icon('play')}<span>PLAY<small>Listen</small></span></button><button id="step" class="mode-button" aria-pressed="false">${icon('step')}<span>STEP<small>Wait for notes</small></span></button><button id="record" class="mode-button record-button" aria-pressed="false">${icon('record')}<span>RECORD<small>Test yourself</small></span></button><button id="stop" class="mode-button stop-button" aria-pressed="true">${icon('stop')}<span>STOP<small>Reset</small></span></button><button id="loop" class="loop-button" aria-pressed="true">${icon('loop')}<span>LOOP: ON</span></button></nav><label class="volume-label">Volume <input id="volume" type="range" min="0" max="100" value="65" aria-label="Volume"></label></div></footer>
   <dialog id="mastery-dialog" class="setup-drawer mastery-showcase" aria-labelledby="mastery-dialog-title">
     <div class="dialog-heading"><h2 id="mastery-dialog-title">Style Mastery & Trophies</h2><button data-close="mastery-dialog" aria-label="Close mastery and trophies">×</button></div>
     <p class="drawer-notice" data-notice role="status"></p>
+    <div class="drawer-actions"><button id="help" class="small-button" aria-label="Open practice guide">Practice guide</button></div>
+    <section class="progress-account" aria-label="Progress account">
+      <h3>Save your progress across devices</h3>
+      <p id="progress-account-name">Not signed in</p>
+      <p id="progress-sync-status" role="status">Checking sign-in. Signed-out progress stays in this browser only.</p>
+      <label id="progress-merge-option"><input id="progress-merge-guest" type="checkbox" checked> Merge this browser's signed-out progress into the account I choose</label>
+      <div class="drawer-actions">
+        <button id="progress-sign-in" class="small-button" disabled>Sign in with Google</button>
+        <button id="progress-sign-out" class="small-button" hidden>Sign out</button>
+        <button id="progress-sync-retry" class="small-button" hidden>Retry sync</button>
+      </div>
+      <p>Use the same Google account here and on the hosted app. Only scores, mastery and trophies sync, including style and track names. Music files, sounds, MIDI devices and practice settings stay local. Signing out returns to separate browser-only progress.</p>
+    </section>
     <div class="mastery-overview">
       <div class="mastery-stat-card"><span class="stat-number" id="mastery-stat-mastered">0</span><span class="stat-label">Styles Mastered</span></div>
       <div class="mastery-stat-card"><span class="stat-number" id="mastery-stat-trophies">0</span><span class="stat-label">Trophies</span></div>
@@ -173,14 +200,15 @@ document.querySelector('#app').innerHTML = `
   <dialog id="help-dialog"><div class="dialog-heading"><h2>Find your groove.</h2><button id="close-help" aria-label="Close practice guide">×</button></div>
     <p><b>Play</b> loops the target arrangement and lights MIDI notes. <b>Step</b> freezes at each target onset until you play the pitches. Hold melodic shapes together; drum hits can be tapped in sequence. <b>Record</b> gives a one-bar count-in, mutes your target part, and scores each loop.</p>
     <p>Timing accuracy uses musical subdivision tolerances: <b>green</b> notes within <b>±1/32 note</b> receive full credit; <b>blue</b> notes within <b>±1/16 note</b> receive half credit. Notes worse than ±1/16 note receive no credit and count as extra notes. Wrong pitches count against you. Score <b>${QUALIFYING_SCORE}% or higher on three recorded loops</b> to advance to the next level or increase speed. They do not need to be consecutive; lower scores keep your earned qualifying loops. Each qualifying pattern of four bars or more lights a progress LED and plays "huh" or "yeah". The third lights all three LEDs and plays a longer phrase, "let's go" or "yeah like that", before progress resets at the next speed or density. Perfect scores also count toward stars and crowns in your Trophy Case.</p>
-    <p><b>Mastery & Trophies</b> opens a wide showcase with separate Style Mastery and Trophy Case tabs. Expand a style to see section badges and every playable instrument. Master all playable parts in each group for its Rhythm, Bass, Chord, Pad or Phrase badge; master every playable section/instrument combination for the Style Hero reward. Absent groups show N/A. Silent combinations do not count, and returning to a track resumes its saved density. Older aggregate scores remain labeled as legacy history rather than being assigned to an instrument.</p>
+    <p><b>Mastery</b> opens a wide showcase with separate Style Mastery and Trophy Case tabs. Expand a style to see section badges and every playable instrument. Master all playable parts in each group for its Rhythm, Bass, Chord, Pad or Phrase badge; master every playable section/instrument combination for the Style Hero reward. Absent groups show N/A. Silent combinations do not count, and returning to a track resumes its saved density. Older aggregate scores remain labeled as legacy history rather than being assigned to an instrument.</p>
     <p><b>Style difficulty</b> describes recurring note attacks at full source density: Easy is eighth notes or slower, Medium is sixteenths, and Hard is thirty-seconds or faster. Shorter MIDI note durations do not make a pattern harder. Occasional harder attacks are labeled as fills. Choose your style shows sections, part groups and tracks with original tempo and coordination details. Silent tracks are hidden from the practice selector.</p>
     <p><b>Browsing styles</b> opens a large workspace overlay with search, sorting, and folder, tempo-band, meter and difficulty filter buttons. No buttons selected means all; multiple buttons in a group match either choice. Ratings describe recurring Main-section grooves, grouping small performance offsets and recognizing triplets. Harder fills are separate. Analysis is cached locally and refreshed when source bytes or rating rules change. Broken sources are excluded, with errors listed separately; original files are untouched.</p>
     <p><b>Range</b> lets you drill any individual bar. At full-pattern settings and the original base BPM, <b>Speed</b> advances through 50% → 75% → 100% after three loops each scoring ${QUALIFYING_SCORE}% or higher, not necessarily in a row. Recording continues: "pick it up" or "come on" signals a tempo increase at a loop boundary. An average below 60% over the last three loops slows one step (125% → 100% → 75% → 50%) with a "drop" or "lay back" sample, keeping your density level. At 100%, three qualifying loops pass the density level without a tempo-change cue. Mastering level 4 saves its checkmark, plays an in-key trumpet-style fanfare (unless SFX is None), and moves to 125% bonus speed without stopping. You can also select 125% at any level without unlocking it; speed never automatically exceeds 125%. Changing tempo or density starts a fresh qualifying-loop count. Single-bar drills, 25%/90% speeds and a lowered base BPM remain practice-only. Loop off still finishes one pass and stops.</p>
     <p>The score emphasizes <b>note attacks</b>: short release rests can become a longer note, with a staccato dot for clearly short articulation. Meaningful rests remain. Ties are reserved for beat/bar boundaries; no automatic tenuto or legato is inferred. Audio and scoring retain source timing.</p>
-    <p><b>Change style</b> opens the local library, import and demo controls. <b>Devices & audio</b> contains MIDI ports, SoundFont loading, Preview synth, click sound and diagnostics. <b>Chord progression</b> offers key selection, randomization and restore. Enable <b>On-screen keys</b> for playable pads; MIDI works with them hidden. Click a level indicator while stopped to inspect any density.</p>
-    <p><b>Sound effects</b> in Devices & audio lets you choose <b>Band leader</b> for spoken samples (the default), <b>Video game</b> for short tones and arpeggios, or <b>None</b> to silence encouragement and tempo-change cues. Instrument audio, the metronome, scoring and LEDs are unchanged. Choose while stopped; the preference is saved in this browser.</p>
+    <p><b>style</b> opens the local library, import and demo controls. <b>Devices & Audio</b> contains MIDI ports, SoundFont loading, Preview synth, click sound and diagnostics. Its speaker and keyboard icons show audio readiness and MIDI input connection; red slashed icons mean unavailable. <b>Chord progression</b> offers key selection, randomization and restore. Enable <b>On-screen keys</b> for playable pads; MIDI works with them hidden. Click a level indicator while stopped to inspect any density.</p>
+    <p><b>Sound effects</b> in Devices & Audio lets you choose <b>Band leader</b> for spoken samples (the default), <b>Video game</b> for short tones and arpeggios, or <b>None</b> to silence encouragement and tempo-change cues. Instrument audio, the metronome, scoring and LEDs are unchanged. Choose while stopped; the preference is saved in this browser.</p>
     <p>Your last loaded style is saved in this browser and restored while stopped, even if its original file or folder is unavailable. Previewing a style does not replace that saved copy. Selected MIDI input and LED output ports are remembered too, including Off. After the first connection, MIDI reconnects automatically when permission is already granted or the remembered device is plugged back in. Otherwise use <b>Connect MIDI</b>. Automatic restoration never starts playback or loads sounds.</p>
+    <p><b>login</b> opens the account controls in Mastery; choose <b>Sign in with Google</b> to sync your scores, levels, mastery and trophies across browsers, computers and the hosted app. When signed in, the header shows your initials and <b>logout</b>. Signed-out progress stays in this browser. The merge checkbox copies that signed-out progress into the account you choose; automatic sign-in restoration does not copy it. Cloud errors do not erase local account progress. Wait for <b>Progress synced</b> before moving to another device; use <b>Retry sync</b> after an error.</p>
     <p>Files are processed locally. Yamaha CASM source chords, NTR/NTT rules, guitar-tuning voicing, pitch limits and RTR note actions guide randomized-harmony playback; ordinary MIDI uses inferred harmony. Guitar voicing is an approximation, not Yamaha firmware's proprietary generator. NOTE GENERATOR RTR requires style-specific data not carried by the imported MIDI and is reported as unsupported. Pitch-shift RTR uses one synth channel per sustained voice and reports exhaustion. Tempo is fixed to the selected BPM. Notation quantizes to sixteenths; scoring uses original timing.</p>
     <p>Use Chrome or Edge on localhost/HTTPS for MIDI. For Launchpad X LEDs, choose LPX MIDI (second Windows interface) and a compatible Lighting Custom layout. Channel 1 provides steady colour. No SysEx is sent. Generic MIDI keyboards may not support LEDs.</p>
     <p>The supplied JJazzLab SF2 is large (~340 MiB). The first load may take a few seconds. Use a smaller licensed GM SF2 or explicitly select Preview synth for lightweight practice. Preview audio is not GM-quality.</p>
@@ -194,6 +222,14 @@ let progression = new Progression(4);
 let mastery = loadMastery();
 let currentMasteryCatalog = null;
 let masterySaveFailed = false;
+const progressCounterId = crypto.randomUUID();
+let progressSync = null;
+let firebaseSession = null;
+let progressAccount = null;
+let progressAuthBusy = false;
+let progressCloudStatus = 'initializing';
+let pendingGuestProgress = null;
+let progressRestorePending = false;
 let exercise;
 let randomizedHarmony = null;
 let busy = false;
@@ -366,6 +402,7 @@ const transport = new Transport({
       maxLevel,
       score: result.score,
       bpm: Number($('bpm').value),
+      counterId: progressCounterId,
       isPracticeOnly: Boolean(scoredExercise.practiceOnly),
     });
     mastery = loopRes.mastery;
@@ -612,7 +649,7 @@ async function restoreLastPracticeStyle() {
     notify(`Welcome back! Restored ${saved.name}. Choose Play, Step or Record when ready.`);
   } catch (error) {
     if (selection === styleSelection) {
-      reportError(new Error(`Could not restore the last style. Load it again from Change style: ${error.message}`));
+      reportError(new Error(`Could not restore the last style. Load it again from style: ${error.message}`));
     }
   }
 }
@@ -662,6 +699,11 @@ function selectedMasteryContext() {
 }
 
 function persistMastery() {
+  if (progressAccount && progressSync) {
+    try { progressSync.save(mastery); }
+    catch (error) { reportError(new Error(`Could not save account progress: ${error.message}`)); }
+    return;
+  }
   if (saveMastery(mastery)) {
     masterySaveFailed = false;
     return;
@@ -756,6 +798,13 @@ function updateProgress() {
 }
 function updateTransport() {
   const mode = transport.mode;
+  if (mode === 'stop' && progressRestorePending) {
+    progressRestorePending = false;
+    resetProgress();
+    rebuild();
+    return;
+  }
+  updateProgressAccount();
   for (const button of $('layers').children) button.disabled = busy || mode !== 'stop';
   if (mode === 'stop') $('loop-count').textContent = 'Loop 1';
   for (const name of ['play', 'step', 'record', 'stop']) {
@@ -1121,7 +1170,6 @@ function renderStyleLibrary() {
   refreshStyleBrowser();
   updateTransport();
   if ($('style-dialog').open) void rateStyleLibrary();
-  updateTransport();
 }
 
 const entryDifficulties = new WeakMap();
@@ -1346,7 +1394,7 @@ function refreshStyleBrowser() {
     const title = document.createElement('strong');
     title.textContent = row.entry.name;
     const meta = document.createElement('span');
-    meta.textContent = `${row.entry.category} · ${row.profile ? difficultyLabel(row.profile) : row.error ? 'Difficulty unavailable' : 'Rating pending'} · ${row.profile?.bpms?.join(' / ') || '—'} BPM · ${row.profile?.meters?.join(' / ') || '—'}`;
+    meta.textContent = `${row.entry.category} · ${row.profile ? difficultyLabel(row.profile) : 'Rating pending'} · ${row.profile?.bpms?.join(' / ') || '—'} BPM · ${row.profile?.meters?.join(' / ') || '—'}`;
     button.append(title, meta);
     button.addEventListener('click', () => {
       $('library-style').value = String(row.index);
@@ -1898,7 +1946,7 @@ $('help').addEventListener('click', () => {
 });
 $('close-help').addEventListener('click', () => $('help-dialog').close());
 $('help-dialog').addEventListener('keydown', event => {
-  if (event.key === 'Escape') { event.preventDefault(); $('help-dialog').close(); }
+  if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); $('help-dialog').close(); }
 });
 $('help-dialog').addEventListener('close', () => $('help').focus());
 
@@ -1982,8 +2030,15 @@ $('show-keys').addEventListener('change', () => {
 const updateReadiness = () => {
   const midi = controller.input ? 'MIDI connected' : 'No MIDI input';
   const sound = audio.preview ? 'Preview audio' : audio.soundfont !== null ? 'SF2 ready' : 'SF2 not loaded';
-  $('device-summary').textContent = `${midi} · ${sound}`;
-  $('open-devices').setAttribute('aria-label', `Devices & audio: ${midi}, ${sound}`);
+  for (const [id, ready, description] of [
+    ['audio-connection', audio.preview || audio.soundfont !== null, sound],
+    ['midi-connection', Boolean(controller.input), midi],
+  ]) {
+    $(id).classList.toggle('disconnected', !ready);
+    $(id).setAttribute('aria-label', description);
+    $(id).title = description;
+  }
+  $('open-devices').setAttribute('aria-label', `Devices & Audio: ${midi}, ${sound}`);
 };
 new MutationObserver(updateReadiness).observe($('audio-status'), { childList: true, subtree: true });
 new MutationObserver(updateReadiness).observe($('input-status'), { childList: true, subtree: true });
@@ -2060,11 +2115,7 @@ function animate() {
 function updateMasteryBadge() {
   const trophyKeys = Object.keys(mastery.trophies || {});
   const unlockedCount = trophyKeys.length;
-  const badge = $('trophy-count-badge');
-  if (badge) {
-    badge.textContent = unlockedCount ? `${unlockedCount} 🏆` : '';
-    $('open-mastery').title = `${unlockedCount} / ${TROPHIES.length} Trophies Unlocked`;
-  }
+  $('open-mastery').title = `${unlockedCount} / ${TROPHIES.length} Trophies Unlocked`;
 }
 
 function masteryPill(text, variant = '') {
@@ -2184,7 +2235,7 @@ function renderMasteryStyle(model) {
   if (!current && !demo && !entries.length) {
     const unavailable = document.createElement('span');
     unavailable.className = 'mastery-source-status';
-    unavailable.textContent = 'Source unavailable. Import this style or reconnect its folder in Change style.';
+    unavailable.textContent = 'Source unavailable. Import this style or reconnect its folder in style.';
     load.title = unavailable.textContent;
     actions.append(unavailable);
   }
@@ -2255,6 +2306,153 @@ function renderMasteryDialog() {
   }));
 }
 
+function updateProgressAccount() {
+  const signedIn = Boolean(progressAccount);
+  const disabled = progressAuthBusy || busy || transport.mode !== 'stop';
+  const name = progressAccount?.displayName?.trim() || progressAccount?.email?.split('@')[0] || 'User';
+  const parts = name.split(/\s+/);
+  const initials = parts.length > 1 ? Array.from(parts[0])[0] + Array.from(parts.at(-1))[0] :
+    Array.from(parts[0]).slice(0, 2).join('');
+  $('header-account').textContent = signedIn ? initials.toUpperCase() : 'login';
+  $('header-account').title = signedIn ? `Account: ${name}` : 'Sign in with Google and sync progress';
+  $('header-account').setAttribute('aria-label', signedIn ? `Account: ${name}` : 'login');
+  $('header-account').disabled = disabled || !firebaseSession;
+  $('header-logout').hidden = !signedIn;
+  $('header-logout').disabled = disabled;
+  $('progress-account-name').textContent = signedIn ?
+    `Signed in as ${progressAccount.displayName || progressAccount.email || 'Google user'}` : 'Not signed in';
+  $('progress-sign-in').hidden = signedIn;
+  $('progress-sign-in').disabled = disabled || !firebaseSession;
+  $('progress-sign-out').hidden = !signedIn;
+  $('progress-sign-out').disabled = disabled;
+  $('progress-merge-option').hidden = signedIn;
+  $('progress-merge-guest').disabled = disabled;
+  $('progress-sync-retry').hidden = progressCloudStatus !== 'error' && !(signedIn && progressCloudStatus === 'loading');
+  $('progress-sync-retry').disabled = disabled;
+  const messages = {
+    initializing: 'Checking sign-in. Signed-out progress stays in this browser only.',
+    local: 'Progress is saved in this browser only. Sign in to sync across devices.',
+    loading: 'Waiting for the cloud. You can keep practicing with local account progress.',
+    pending: 'Cloud save pending. Keep this page open until progress is synced.',
+    saving: 'Syncing progress. Keep this page open.',
+    synced: 'Progress synced. Use this Google account on your other devices.',
+    error: 'Sync unavailable. Progress remains in this session; local saves are still attempted. Check the error message and retry.',
+  };
+  $('progress-sync-status').textContent = progressAuthBusy ? 'Updating sign-in...' : messages[progressCloudStatus];
+}
+
+function applyAccountProgress(state) {
+  mastery = state;
+  const unlocked = progressAccount ? evaluateTrophies(mastery) : [];
+  const higherLevel = leafProgress(mastery, selectedMasteryContext()).highestLevel > progression.level;
+  if (transport.mode === 'stop' && (progressRestorePending || higherLevel)) {
+    progressRestorePending = false;
+    resetProgress();
+    rebuild();
+  } else if (higherLevel) {
+    progressRestorePending = true;
+  }
+  updateDensity();
+  updateMasteryBadge();
+  if ($('mastery-dialog').open) renderMasteryDialog();
+  if (unlocked.length) {
+    progressSync.save(mastery);
+    notify(`Trophies unlocked from synced progress: ${unlocked.map(trophy => trophy.title).join(', ')}.`);
+  }
+}
+
+async function initializeProgressSync() {
+  try {
+    firebaseSession = await import('./firebase-progress.js');
+    progressSync = new ProgressSync({
+      backend: firebaseSession.progressBackend,
+      storage: localStorage,
+      onProgress: applyAccountProgress,
+      onStatus: status => { progressCloudStatus = status; updateProgressAccount(); },
+      onError: error => reportError(new Error(`Progress sync: ${error.message}`)),
+    });
+    firebaseSession.observeAccount(user => {
+      if (user?.uid === progressAccount?.uid) {
+        if (!user) progressCloudStatus = 'local';
+        updateProgressAccount();
+        return;
+      }
+      stopPractice();
+      progressAccount = user;
+      progressRestorePending = true;
+      if (user) {
+        const guest = pendingGuestProgress;
+        pendingGuestProgress = null;
+        progressSync.connect(user.uid, guest);
+      } else {
+        progressSync.disconnect();
+        progressCloudStatus = 'local';
+        applyAccountProgress(loadMastery());
+      }
+      updateProgressAccount();
+    }, error => {
+      progressCloudStatus = 'error';
+      reportError(new Error(`Could not restore Google sign-in: ${error.message}`));
+      updateProgressAccount();
+    });
+  } catch (error) {
+    progressCloudStatus = 'error';
+    reportError(new Error(`Could not initialize progress sync: ${error.message}`));
+    updateProgressAccount();
+  }
+}
+
+$('progress-sign-in').addEventListener('click', async () => {
+  if (!firebaseSession || progressAuthBusy || busy || transport.mode !== 'stop') return;
+  pendingGuestProgress = $('progress-merge-guest').checked ? structuredClone(mastery) : null;
+  progressAuthBusy = true;
+  updateProgressAccount();
+  try { await firebaseSession.signIn(); }
+  catch (error) {
+    pendingGuestProgress = null;
+    reportError(new Error(`Google sign-in failed: ${error.message}. Check authorized domains or allow the sign-in popup.`));
+  } finally {
+    progressAuthBusy = false;
+    updateProgressAccount();
+  }
+});
+async function logOutOfProgress() {
+  if (!firebaseSession || progressAuthBusy || busy || transport.mode !== 'stop') return;
+  progressAuthBusy = true;
+  updateProgressAccount();
+  try {
+    await firebaseSession.logOut();
+    notify('Signed out. Account progress stays in its local cache; sign in to the same account to retry any pending cloud saves.');
+  } catch (error) { reportError(new Error(`Could not sign out: ${error.message}`)); }
+  finally {
+    progressAuthBusy = false;
+    updateProgressAccount();
+  }
+}
+$('progress-sign-out').addEventListener('click', logOutOfProgress);
+$('header-logout').addEventListener('click', logOutOfProgress);
+$('header-account').addEventListener('click', () => {
+  $('open-mastery').click();
+  (progressAccount ? $('progress-account-name') : $('progress-sign-in')).scrollIntoView({ block: 'nearest' });
+  if (!progressAccount) $('progress-sign-in').focus();
+});
+$('progress-sync-retry').addEventListener('click', () => {
+  if (progressAuthBusy || busy || transport.mode !== 'stop') return;
+  if (progressAccount) progressSync.connect(progressAccount.uid, mastery);
+  else if (!progressSync) void initializeProgressSync();
+  else {
+    progressCloudStatus = 'local';
+    updateProgressAccount();
+    notify('Try Sign in with Google again.');
+  }
+});
+window.addEventListener('online', () => {
+  if (progressAccount) progressSync.connect(progressAccount.uid, mastery);
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && progressAccount) void progressSync.flush();
+});
+
 setStyle(style, { remember: false });
 libraryReady = loadLibrary();
 void libraryReady.then(restoreFolderOnVisit);
@@ -2262,4 +2460,5 @@ void restoreLastPracticeStyle();
 void controller.autoReconnect().catch(reportError);
 updateDevices();
 updateMasteryBadge();
+void initializeProgressSync();
 animate();

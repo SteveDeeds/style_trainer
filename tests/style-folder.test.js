@@ -66,6 +66,6 @@ test('hosted entries retain their URL and report HTTP failures', async () => {
 
 test('unreadable subfolders fail explicitly instead of silently giving an incomplete library', async () => {
   await assert.rejects(scanStyleFolder(directory('Styles', [{
-    name: 'Blocked', kind: 'directory', async *values() { throw new Error('Access denied'); },
+    name: 'Blocked', kind: 'directory', async *values() { yield await Promise.reject(new Error('Access denied')); },
   }])), /Access denied/);
 });

@@ -120,7 +120,10 @@ export function transposeYamaha(note, destination, { toRoot = false } = {}) {
   const rootShift = (destination.root - source.root + 12) % 12 - (ntr === 0 && destination.root > highKey ? 12 : 0);
   let pitch;
   if (ntr === 1 && ntt === 'Chord') {
-    const tones = chordTones(destination).map(interval => (destination.root + interval) % 12);
+    if (destination.voicingIntervals && (note.pitch - source.root + 12) % 12 === source.chordIntervals[2]) {
+      return nearestPitch(note.pitch, [(destination.root + destination.voicingIntervals[2]) % 12], lowLimit, highLimit);
+    }
+    const tones = (destination.voicingIntervals ?? chordTones(destination)).map(interval => (destination.root + interval) % 12);
     return nearestPitch(note.pitch, tones, lowLimit, highLimit);
   }
   if (ntr === 2) {
@@ -147,7 +150,8 @@ export function transposeYamaha(note, destination, { toRoot = false } = {}) {
   if (ntt === 'Chord') {
     const interval = (note.pitch - source.root + 12) % 12;
     const degree = nearestDegree(interval, source.chordIntervals);
-    const targetTone = chordTones(destination)[degree] ?? destination.intervals[degree];
+    const tones = destination.voicingIntervals ?? chordTones(destination);
+    const targetTone = tones[Math.min(degree, tones.length - 1)];
     return nearestPitch(note.pitch + rootShift + targetTone - source.chordIntervals[degree],
       [(destination.root + targetTone) % 12], lowLimit, highLimit);
   }

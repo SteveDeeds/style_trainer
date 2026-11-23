@@ -9,17 +9,104 @@ The public edition is designed for
 [GitHub Pages](https://stevedeeds.github.io/style_trainer/) with source at
 [SteveDeeds/style_trainer](https://github.com/SteveDeeds/style_trainer).
 
+### Progress and Google sign-in
+
+**login → Sign in with Google** enables Firebase progress sync. The header
+shows your initials and **logout** when signed in; click the initials to view
+your account controls in **Mastery**.
+Use the same Google account on localhost and the hosted app, including other
+browsers and computers. Signed-out practice still works without an account,
+with mastery saved only in that browser's site storage. Browser profiles,
+localhost ports and the hosted site have separate local storage.
+
+The sign-in checkbox explicitly merges this browser's signed-out progress into
+the chosen account. Uncheck it on a shared computer if that progress is not yours.
+Automatic restoration of a remembered sign-in does **not** import signed-out
+progress. Each account has a separate local cache. Signing out returns to the
+browser's original signed-out progress; it does not delete cloud achievements.
+Signing in is remembered on that browser, so sign out on shared computers.
+
+Scores, unlocked levels, section/instrument mastery and trophies merge rather
+than overwrite achievements from another device. New perfect-loop counts use
+per-session counters so concurrent devices add without counting the same saved
+loop twice. Pre-sync historical counts merge by maximum, because their original
+loops have no unique identity. Live streaks and unfinished qualifying-loop
+counts do not combine across devices. Existing style-name/section/track
+identities are retained; different files with the same identities are not
+distinguished automatically.
+
+Only progress (including style, section and track names) is sent to Firebase.
+Imported music files, SoundFonts, remembered folders, MIDI preferences, audio
+settings and the current exercise are not synchronized. No Firebase Analytics
+is initialized. Google/Firebase handle authentication. Local account progress
+continues while offline; sync waits for server access and errors are reported.
+Use **Retry sync** after an error or when waiting for the cloud. Keep the page
+open until **Progress synced** before switching devices. Pending local progress
+can sync the next time the same account signs in; clearing browser data before
+that loses unsynchronized changes.
+
+#### Firebase console setup (required before cloud sync works)
+
+The web app uses project **style-trainer-45bc0** for both editions. Its public
+web configuration is in `src/firebase-progress.js`; this is not an administrator
+credential. Never add service-account keys to the repository.
+
+1. Keep the project on the **Spark** plan without enabling billing.
+2. In **Authentication → Sign-in method**, enable **Google**, choose the support
+   email and save.
+3. In **Authentication → Settings → Authorized domains**, add
+   `stevedeeds.github.io`, `localhost` and `127.0.0.1`. Enter hostnames only,
+   not `/style_trainer/` or port numbers. New projects do not automatically
+   authorize localhost. Allow the Google sign-in popup in your browser.
+4. Create the **Cloud Firestore** default database in **Standard edition**,
+   production mode, in an appropriate region.
+5. In **Firestore → Rules**, replace the rules with the contents of
+   [`firestore.rules`](firestore.rules), then **Publish**. These rules allow
+   only the authenticated owner to access
+   `users/{uid}/progress/mastery`; all other client paths are denied. Do not
+   use test-mode rules or grant public access.
+6. After deployment, sign in locally and check **Progress synced**. Sign in
+   with the same account at the hosted URL and verify the mastery view.
+   Record new progress there and confirm it appears locally too.
+
+Firestore writes are debounced and use transactions to merge concurrent saves.
+Progress is stored in one bounded JSON payload per user (750,000 UTF-8 bytes
+maximum); an oversized or malformed save is reported rather than replacing
+cloud data. Firebase free quotas still apply: monitor usage, especially on a
+public app. Security rules prevent cross-account access but are not an
+anti-abuse/rate-limiting system. See
+[Firestore quotas](https://firebase.google.com/docs/firestore/quotas).
+
+Focused sync tests run with
+`node --test tests\mastery.test.js tests\progress-sync.test.js`.
+The rules test skips unless a Firestore emulator is running. With Java and
+Firebase CLI installed, validate the actual access rules against a local demo
+project (not production):
+
+```powershell
+firebase emulators:exec --only firestore --project demo-style-trainer "node --test tests\firebase-rules.test.js"
+```
+
+`firebase.json` configures that emulator and the rules file; it does not
+configure or replace GitHub Pages hosting.
+
+Firebase SDK 12.10.0 retains this project's Node 20/22 compatibility; SDK 13
+requires a higher Node floor. The gRPC override pins a patched transitive Node
+dependency; the browser build uses Firestore's browser transport, not gRPC.
+
+### First visit
+
 1. Start with the built-in **Midnight Pocket** demo.
 2. Press **Play**, **Step** or **Record**, then choose **Load starter sounds**.
    GeneralUser GS is approximately 31 MiB and loads directly into the app.
    There is no ZIP extraction, file moving or download-folder setup.
 3. Validated starter sounds are saved in this browser when storage is available.
-   Later visits reuse those bytes after a playback gesture. Devices & audio
+   Later visits reuse those bytes after a playback gesture. Devices & Audio
    shows the cache state and **Remove saved starter sounds** clears the saved
    copy without stopping already loaded sounds.
 4. Alternatively, select an existing licensed `.sf2` from Downloads using
    **Load .sf2**, or explicitly enable **Preview synth** (not GM-quality).
-5. **Change style → Open style folder** lists your extracted collection,
+5. **style → Open style folder** lists your extracted collection,
    grouped by subfolder, with preview on selection and **Load style** to practice.
    **Import style** still loads a single file. Copied private Yamaha styles
    are not included in the public edition.
@@ -138,7 +225,7 @@ uncertainty about the historical origins of some samples; preserve that notice.
 
 ## Run
 
-Requires Node.js 22 (or a supported Node.js 20 release).
+Requires Node.js 22.13+ (or Node.js 20.19+ / 24+).
 
 **This Windows workspace is ready to run:** a private portable Node.js 22 runtime
 is installed under `.tools\node` (ignored by Git), along with the npm dependencies
@@ -151,7 +238,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1
 
 The root `start.ps1` starts the local development server; press Ctrl+C to stop it.
 It delegates to `scripts\run.ps1`, which also accepts `test`, `build`, `publish`,
-`preview`, and `install`. It uses the
+`lint`, `preview`, and `install`. It uses the
 local runtime when available, otherwise Node on PATH. For a fresh checkout with
 Node already installed:
 
@@ -161,11 +248,13 @@ npm run dev
 ```
 
 Open the localhost URL printed by Vite in Chrome or Edge. No backend, account,
-or cloud upload is required. Uploaded MIDI and SoundFont data stays in the browser.
+or cloud upload is required for signed-out practice. Google sign-in optionally
+uploads progress to Firebase, not MIDI or SoundFont data.
 The UI font is fetched from Google Fonts; system sans-serif fonts work offline.
 
 ```powershell
 npm test
+npm run lint
 npm run build
 npm run preview
 ```
@@ -180,6 +269,14 @@ tests explicitly skip when the private
 `public/styles/Pop&Rock/RocknRoll.sty` fixture is absent; the synthetic chromatic
 tests still run. With the portable Windows runtime, replace `node` with
 `.\.tools\node\node.exe`.
+
+ESLint checks application code, tests, build scripts and configuration for
+unused variables, unreachable code and common correctness mistakes. Generated
+assets and vendored synthesizer code are excluded. Run **Style Trainer: lint**
+from VS Code or `scripts\run.ps1 lint` with the portable Windows runtime.
+The Pages workflow runs lint before tests and publication. Density helpers stay
+private to `src/training.js`; exported APIs are the functions used by the app
+or regression tests. Keep behavior changes covered by focused regression tests.
 
 The install script copies the FluidSynth and synthesizer worklet assets into
 `public/synth`. These generated files are ignored by Git and included in builds.
@@ -206,6 +303,9 @@ The Pages workflow installs locked dependencies with `npm ci`, runs tests,
 builds the audited public artifact, and deploys through GitHub Actions from
 `main`. Select **GitHub Actions** as the repository's Pages publishing source.
 No access token belongs in source or the workflow.
+Committing locally does not update the hosted app: **push to `main`** to trigger
+publication. The new version goes live only after lint, tests, the public build
+and deployment succeed. Pushing a different branch does not deploy it.
 
 GitHub Pages has a 1 GB site limit and a 100 GB/month soft bandwidth limit.
 The ~31 MiB starter bank fits; repeated downloads still consume bandwidth.
@@ -286,8 +386,20 @@ markers follow the engraved note spacing, including unequal rhythmic spacing.
   timbres, so they do not replace or reprogram any style track's SoundFont kit.
   Step pauses the click while waiting for input. Record always has an audible
   one-bar count-in, even with Click off. Controls can be changed while stopped.
-- **Randomize chords**: generates one diatonic seventh chord per parent exercise
-  bar in the selected **Progression key**, major/natural-minor (maj7, m7, 7, m7b5).
+- **Randomize chords**: generates one chord per parent exercise
+  bar in the selected **Progression key**, major/natural-minor, choosing roots
+  randomly from the first six scale tones without immediate repeats.
+  Each bar independently chooses 50% triads, 40% sevenths, 5% ninths and 5% sus4.
+  Ninths include the seventh (maj9, m9 or 9); sus4 replaces the third and has
+  no seventh. If a standard ninth or sus4 would introduce an outside-key note,
+  that choice becomes a diatonic seventh instead, so actual seventh frequency
+  can exceed 40%. For example, Em9 and Fsus4 become Em7 and Fmaj7 in C major.
+  B-root chords are excluded in C major. Minor keys also use their first six
+  scale tones, retaining their diatonic qualities (including diminished ii
+  triads and half-diminished ii sevenths).
+  Chord voices follow the chosen quality: triads omit the seventh and sus4
+  omits the third. Four-voice ninth voicings omit the fifth to retain source
+  note counts; sparse source parts need not sound every chord tone.
   Loading a Yamaha style (`.sty`, `.prs` or `.sst`) automatically starts with a
   random progression in C major instead of repeating its common Cmaj7 source
   chord. Loading a standard MIDI file (`.mid` or `.midi`) keeps the chords
@@ -369,7 +481,7 @@ markers follow the engraved note spacing, including unequal rhythmic spacing.
   practice controls can be changed while stopped. Randomized harmony is also
   eligible for the speed ladder. With **Loop off**, the current pass still
   finishes and stops normally; automatic progression never forces looping on.
-- **Sound effects** in **Devices & audio** selects **Band leader** (default),
+- **Sound effects** in **Devices & Audio** selects **Band leader** (default),
   **Video game**, or **None** while stopped. The preference is saved in this
   browser. Band leader plays the spoken samples described below at 40% gain;
   instrument, metronome, and fanfare levels are unchanged. Video game
@@ -461,7 +573,7 @@ and [Controlling the Launchpad X surface](https://userguides.novationmusic.com/h
 
 ### Troubleshooting zero accuracy
 
-The workspace shows live input feedback; **Devices & audio → MIDI diagnostics
+The workspace shows live input feedback; **Devices & Audio → MIDI diagnostics
 & style metadata** shows each received pitch and its MIDI note number.
 **Recent loops & scoring details** distinguishes no received
 notes, pitches absent from the exercise, timing outside ±100 ms, and duplicate
@@ -480,7 +592,7 @@ synth. The browser-reported delay (`AudioContext.baseLatency + outputLatency`)
 is compensated automatically, and the playhead and count-in follow the heard
 audio. Bluetooth headphones and some USB/HDMI outputs add delay the browser does
 not report: if every note reads consistently late (or early), record a loop
-playing exactly with what you hear, then choose **Devices & audio → Calibrate
+playing exactly with what you hear, then choose **Devices & Audio → Calibrate
 from last recording**. It sets **Extra delay** to that loop's median offset and
 remembers it in this browser. Wired headphones or speakers give the lowest delay.
 
@@ -493,12 +605,14 @@ visible. Click the density indicators while stopped to inspect any level.
 Accuracy, qualifying-loop count, next achievement and effective BPM sit above the
 notation. Play/Step/Record/Stop/Loop and volume remain in the fixed bottom bar.
 
-- **Change style** opens the categorized library, explicit Load button,
+- **style** opens the categorized library, explicit Load button,
   Import style and Restore demo. Merely opening it does not load anything.
-- **Devices & audio** contains MIDI input/LED output, Connect MIDI, SoundFont
+- **Devices & Audio** contains MIDI input/LED output, Connect MIDI, SoundFont
   loading, Preview synth and click timbre. Expand MIDI diagnostics & style
   metadata for received pitches, LED tests and authored transposition rules.
-  The header always reports MIDI/audio readiness.
+  The header shows a speaker for audio readiness (loaded SoundFont or selected
+  Preview synth) and a piano keyboard for connected MIDI input. Unavailable
+  connections are red with a slash; hover for details.
 - **Chord progression** opens key selection, Randomize/Restore and the current chord
   progression; its trigger shows whether the harmony is original or randomized.
 - **On-screen keys** is off initially for controller-first practice. Enable it
@@ -507,14 +621,17 @@ notation. Play/Step/Record/Stop/Loop and volume remain in the fixed bottom bar.
 - **Recent loops & scoring details** discloses score history and detailed
   rejection diagnostics. Current accuracy, input feedback, achievements and
   errors remain visible without opening it.
-- **Mastery & Trophies** opens a wide showcase with separate Style Mastery and
+- **Mastery** opens a wide showcase with separate Style Mastery and
   Trophy Case tabs. Expanding a style reveals its sections and each playable
   instrument track without interrupting practice. While stopped, **Load style**
   opens that style from the library or connected style folder and closes the
   showcase without starting playback. If several sources share a name, choose
   the source first. Unavailable files must be imported again or their folder
-  reconnected in Change style; saved mastery is retained. **Return to practice**
+  reconnected in **style**; saved mastery is retained. **Return to practice**
   closes the showcase for the already-loaded style without resetting it.
+  **Practice guide** opens help from this showcase.
+- **login** opens the sign-in and progress-merge controls in Mastery. Signed-in
+  users see their initials instead, with a separate **logout** button.
 
 **Choose your style** opens a large workspace overlay, leaving transport Stop
 available. Search by style/folder name; sort by name, tempo, meter, difficulty,
