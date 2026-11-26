@@ -369,9 +369,12 @@ The other 102 styles parse successfully.
 Bars share continuous staff lines within each row. The playhead and red input
 markers follow the engraved note spacing, including unequal rhythmic spacing.
 
-- **Debug level selection:** while stopped, click any density level tile to
-  inspect/practice that layer without earning it first. This resets recent scores
-  and the qualifying-loop count. Tiles are disabled during playback or asset loading.
+- **Skip ahead:** while stopped, click any density level tile without earning
+  the easier levels first. Eligible recordings earn the same credit: three
+  full-pattern loops scoring ≥80% at normal tempo on Level 4 master that
+  section/instrument, including its easier levels. Selection alone earns no credit.
+  This resets recent scores and the qualifying-loop count. Tiles are disabled
+  during playback or asset loading.
 - **Style section:** the dropdown beneath the active style name selects parsed
   Yamaha sections such as Main A, Intro B, Fill, or Ending. The demo only contains
   Main A; available sections depend on the loaded file.
@@ -412,7 +415,11 @@ markers follow the engraved note spacing, including unequal rhythmic spacing.
   (e.g. its piano and organ) use nearest destination chord tones in their
   original register. Drums and Bypass parts do not transpose.
   High Key and per-part note limits apply; out-of-range notes move by octaves.
-  Source onsets, durations, velocities and instrument programs remain unchanged.
+  Source velocities and instrument programs remain unchanged. Source onsets and
+  durations are retained except that Pitch Shift / Pitch Shift to Root notes
+  become new playable attacks at bar-level chord changes when their pitch changes.
+  Common notes and unchanged chords stay held; the new attacks appear in
+  notation and are included in Step and Record targets.
   Ordinary MIDI without Yamaha policies retains heuristic reharmonization.
   Progression key defaults to the file's key when present, otherwise the selected
   part's source chord tonic/quality, or explicitly C major if neither exists.
@@ -420,7 +427,10 @@ markers follow the engraved note spacing, including unequal rhythmic spacing.
   chord: the header shows **Source chord**, e.g. Cmaj7, when available.
   The progression stays fixed over
   loops and density/track changes; press the button again for a new one.
-  Changing style, section or parent bar count restores original harmony.
+  Selecting another section generates a fresh random progression in the selected
+  Progression key, even after restoring source harmony.
+  Changing style uses the loading defaults above; changing parent bar count
+  restores original harmony.
   **Restore harmony** also returns to the untouched source.
   Randomized exercises count toward level-up at full-pattern, normal-speed
   settings. Changing harmony resets the qualifying-loop count while preserving
@@ -446,9 +456,11 @@ markers follow the engraved note spacing, including unequal rhythmic spacing.
 - **Loop** defaults to on; switching it off finishes the current pass, including
   the quiz's final ±1/16-note scoring grace window.
 - **Three eligible loops each scoring ≥80%** unlock the next density
-  layer without stopping recording. Changes take effect at the next loop boundary
-  after scoring, with no new count-in. Mastering **Level 4 at 100%** saves a
-  checkmark on its tile, plays an in-key trumpet-style fanfare, and queues
+  layer without stopping recording. Once scoring's final ±1/16-note grace
+  window closes, density advances immediately start a full new loop with no new count-in
+  and no extra pass through the completed level. Any partial outgoing pass that
+  began during that grace window is discarded. Mastering **Level 4 at 100%** saves a
+  checkmark on its tile, plays an in-key trumpet-style fanfare, and starts
   **125% bonus speed** without stopping. At 125%, qualifying loops keep
   celebrating mastery without increasing speed further.
   These loops **do not need to be consecutive**: lower
@@ -528,7 +540,8 @@ markers follow the engraved note spacing, including unequal rhythmic spacing.
   the third lights all three LEDs and plays a longer "let's go",
   "feel the pocket", "lock it in", or "yeah like that" achievement phrase.
   All three LEDs stay
-  lit until the new speed or density applies, then reset for the next achievement.
+  lit to celebrate while the new speed or density starts; the next
+  scored loop shows the fresh qualifying count for the new achievement.
   Below-threshold loops do not play an achievement clip or remove earned LEDs.
   Tempo increases use "come on" or "pick it up"; slowdowns use "drop it back",
   "drop it down", or "lay back". Density changes alone do not play a tempo-change
@@ -697,8 +710,9 @@ Silent section/track combinations never block an award.
 The style header shows completed parts over total playable parts. Mastering
 every one earns the **Style Hero** reward and trophy. Returning to a previously
 practiced section and instrument resumes its saved density level. Single-bar
-drills, reduced speed, a lowered BPM, and manually previewing a density can
-improve best-score history but cannot award detailed mastery.
+drills, reduced speed, and a lowered BPM can improve best-score history but
+cannot award detailed mastery. Manually selecting a higher density is eligible
+for the same advancement and mastery credit at full-pattern, normal-tempo settings.
 
 Mastery data is stored locally in the browser. Scores and trophies saved by an
 older version remain visible as legacy history, but are not assigned to a
@@ -731,8 +745,9 @@ Break ranges. Short sections repeat to fill the requested 1–8 bars.
 GM channel 10 and Yamaha percussion bank MSBs 126/127 identify drums; GM bass
 programs 33–40 (one-based), or a track
 name containing "bass", identify bass. Other pitched tracks are harmonic parts.
-All levels are cumulative filters of the actual source notes, not generated
-practice patterns. Drums use instrument/pulse filters, never forced note-count
+All levels are cumulative filters of source notes and the chord-change attacks
+derived from randomized Yamaha harmony, not generated practice patterns.
+Drums use instrument/pulse filters, never forced note-count
 quotas: entire kick and snare/cross-stick patterns remain intact, Level 3 adds
 only hi-hats on the pulse, and Level 4 adds offbeat hats and all other percussion.
 Adjacent drum levels may legitimately match if the source lacks the added part.
@@ -740,7 +755,9 @@ For pitched parts, within each bar, notes are ranked by musical priority and
 distance from the beat. Levels keep strictly nested prefixes of that ranking:
 a non-empty bar exposes at least one note at Level 1, two when available at
 Level 2, three when available at Level 3, and every source note at Level 4.
-Sparse bars clamp to the notes they contain; no notes are fabricated. Pitches,
+Sparse bars clamp to the notes they contain. Randomized Yamaha harmony can add
+the chord-change attacks described above; density levels filter those attacks
+alongside source notes. Otherwise, pitches,
 onset times, durations, and velocities are preserved (durations are clipped at
 section/exercise boundaries).
 
@@ -787,8 +804,17 @@ the melodic/harmonic/natural-minor and Dorian table families. It is not a
 bit-exact implementation of Yamaha's proprietary conversion tables. SFF2 Guitar
 NTR and unknown tables produce an explicit error during randomization, leaving
 the previous exercise intact; their original patterns remain loadable.
-Decoded RTR values do not yet retune/retrigger notes held across chord changes:
-notes retain the chord transformation from their source attack. Chord/note
+RTR rules stop or retrigger notes held across bar-level chord changes. For
+training, authored **Pitch Shift** and **Pitch Shift to Root** rules are treated
+as **Retrigger** and **Retrigger to Root** only when the mapped pitch changes.
+The original note ends at the chord boundary and a new note starts at the
+mapped pitch for its remaining duration. Common tones stay tied and unchanged
+chords remain sustained. This intentionally differs from Yamaha performance
+playback: the new notes are playable, displayed and scored, not pitch bends.
+The synth still supports isolated pitch-shift voices and routes ordinary
+playback and live input to compatible channels if a channel has been borrowed.
+Channel exhaustion is reported explicitly rather than detuning another track.
+Chord/note
 mute masks, on-bass/slash chord recognition and Yamaha XF chord meta-events are
 not currently applied. No source attacks are invented for these features.
 

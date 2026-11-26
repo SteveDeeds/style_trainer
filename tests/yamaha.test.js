@@ -219,7 +219,7 @@ test('minor-family NTTs preserve their documented alteration degrees', () => {
   assert.equal(transposeYamaha({ pitch: 67, yamaha: melodic }, augmented), 72);
   assert.equal(transposeYamaha({ pitch: 67, yamaha: fifthVariation }, augmented), 73);
 });
-test('RTR pitch shift and pitch-shift-to-root create explicit sustained-note changes', () => {
+test('trainer replaces pitch-shift RTR with new playable attacks and preserves root-only mapping', () => {
   const fmaj7 = diatonicChord('C', 3);
   const policy = {
     channel: 3, destination: 3, name: 'Part', sourceRoot: 0, sourceChord: 2, format: 'Ctb2',
@@ -232,15 +232,55 @@ test('RTR pitch shift and pitch-shift-to-root create explicit sustained-note cha
     notes: [{ tick: 0, pitch: 60, duration: 500, channel: 3, track: 0, program: 0, bank: 0, velocity: 90, yamaha: policy }],
   };
   const exercise = buildExercise(style, { trackId: '0:3', bars: 2, level: 4, harmony: [am7, fmaj7] });
-  assert.equal(exercise.target[0].pitch, 69);
-  assert.deepEqual(exercise.target[0].pitchChanges, [{ tick: 384, action: 'pitch', pitch: 65 }]);
-  const atBarTwo = buildExercise(style, { trackId: '0:3', bars: 2, level: 4, harmony: [am7, fmaj7] });
+  assert.deepEqual(exercise.target.map(({ tick, pitch, duration, pitchChanges }) => ({ tick, pitch, duration, pitchChanges })), [
+    { tick: 0, pitch: 69, duration: 384, pitchChanges: [] },
+    { tick: 384, pitch: 65, duration: 116, pitchChanges: [] },
+  ]);
+  assert.deepEqual(exercise.groups.map(({ tick, pitches }) => ({ tick, pitches })), [
+    { tick: 0, pitches: [69] }, { tick: 384, pitches: [65] },
+  ]);
+  const score = new LoopScore(exercise.groups, 1, 0);
+  score.input(69, 0);
+  assert.ok(score.result().score < 100);
+  score.input(65, 384);
+  assert.equal(score.result().score, 100);
+  const practice = practiceExercise(exercise, { bar: 1, bpm: 120, normalBpm: 120 });
+  assert.deepEqual(practice.target.map(({ tick, pitch, duration }) => ({ tick, pitch, duration })),
+    [{ tick: 0, pitch: 65, duration: 116 }]);
+  assert.equal(style.notes[0].duration, 500);
   const rootPolicy = structuredClone(policy);
   rootPolicy.ranges[0].rtr = 2;
   style.notes[0].yamaha = rootPolicy;
+  style.notes[0].pitch = 64;
   const rootShift = buildExercise(style, { trackId: '0:3', bars: 2, level: 4, harmony: [am7, fmaj7] });
-  assert.equal(rootShift.target[0].pitchChanges[0].pitch % 12, fmaj7.root);
-  assert.equal(atBarTwo.target[0].pitchChanges[0].action, 'pitch');
+  assert.equal(rootShift.target[1].pitch % 12, fmaj7.root);
+  const unchanged = buildExercise(style, { trackId: '0:3', bars: 2, level: 4, harmony: [am7, am7] });
+  assert.equal(unchanged.target.length, 1);
+  assert.equal(unchanged.target[0].duration, 500);
+});
+test('pitch-shift replacement holds common tones and retransposes the original note at each change', () => {
+  const policy = {
+    destination: 13, name: 'Pad', sourceRoot: 0, sourceChord: 2,
+    ranges: [{ ntr: 1, ntt: 'Chord', highKey: 7, lowLimit: 0, highLimit: 127, rtr: 1 }],
+  };
+  const style = {
+    ppq: 96, key: 'C', meters: [], tempos: [], casm: [{}],
+    sections: [{ name: 'Main A', start: 0, end: 1152 }],
+    notes: [59, 64].map(pitch => ({ tick: 0, pitch, duration: 1000, channel: 13, track: 0,
+      program: 48, bank: 0, velocity: 90, yamaha: policy })),
+  };
+  const dm = diatonicChord('C', 1, 'seventh');
+  const am = diatonicChord('C', 5, 'seventh');
+  const exercise = buildExercise(style, { trackId: '0:13', bars: 3, level: 4, harmony: [dm, am, dm] });
+  assert.deepEqual(exercise.target.map(({ tick, pitch, duration }) => ({ tick, pitch, duration })), [
+    { tick: 0, pitch: 60, duration: 1000 },
+    { tick: 0, pitch: 65, duration: 384 },
+    { tick: 384, pitch: 64, duration: 384 },
+    { tick: 768, pitch: 65, duration: 232 },
+  ]);
+  assert.deepEqual(exercise.groups.map(group => group.pitches), [[60, 65], [64], [65]]);
+  const backing = buildExercise(style, { bars: 3, focus: 'bass', level: 4, harmony: [dm, am, dm] });
+  assert.deepEqual(backing.backing, exercise.target.map(({ isTarget, ...note }) => note));
 });
 test('RTR stop and retrigger modes remain distinct; note generators fail without source data', () => {
   const style = {

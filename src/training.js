@@ -216,28 +216,41 @@ export function initialHarmony(style, bars, random = Math.random) {
 
 function reharmonize(notes, harmony, barTicks, ppq, denominator) {
   const changes = harmonyChanges(notes);
-  return notes.map(note => {
+  return notes.flatMap(note => {
     if (note.part === 'drums') return note;
     const bar = Math.floor(note.tick / barTicks);
     if (note.yamaha) {
       const pitch = transposeYamaha(note, harmony[bar]);
-      const pitchChanges = [];
+      let active = { ...note, pitch, pitchChanges: [] };
+      const segments = [active];
+      const end = note.tick + note.duration;
+      const range = note.yamaha.ranges.length === 1 ? note.yamaha.ranges[0] :
+        note.pitch < note.yamaha.lowBoundary ? note.yamaha.ranges[0] :
+          note.pitch > note.yamaha.highBoundary ? note.yamaha.ranges[2] : note.yamaha.ranges[1];
       for (let changeBar = bar + 1; changeBar < harmony.length && changeBar * barTicks < note.tick + note.duration; changeBar++) {
-        const range = note.yamaha.ranges.length === 1 ? note.yamaha.ranges[0] :
-          note.pitch < note.yamaha.lowBoundary ? note.yamaha.ranges[0] :
-            note.pitch > note.yamaha.highBoundary ? note.yamaha.ranges[2] : note.yamaha.ranges[1];
-        if (range.rtr === 0) pitchChanges.push({ tick: changeBar * barTicks, action: 'stop' });
+        const tick = changeBar * barTicks;
+        if (range.rtr === 0) active.pitchChanges.push({ tick, action: 'stop' });
         else if (range.rtr === 1 || range.rtr === 2) {
-          pitchChanges.push({ tick: changeBar * barTicks, action: 'pitch',
-            pitch: transposeYamaha(note, harmony[changeBar], { toRoot: range.rtr === 2 }) });
+          const previous = harmony[changeBar - 1];
+          const destination = harmony[changeBar];
+          const previousTones = previous.chordIntervals ?? previous.intervals;
+          const tones = destination.chordIntervals ?? destination.intervals;
+          if (previous.root === destination.root && previousTones.length === tones.length &&
+              previousTones.every((tone, index) => tone === tones[index])) continue;
+          const nextPitch = transposeYamaha(note, destination, { toRoot: range.rtr === 2 });
+          if (nextPitch === active.pitch) continue;
+          // New attacks must be visible and scoreable, not just playback-only RTR events.
+          active.duration = tick - active.tick;
+          active = { ...note, tick, pitch: nextPitch, duration: end - tick, pitchChanges: [] };
+          segments.push(active);
         } else if (range.rtr === 3 || range.rtr === 4) {
-          pitchChanges.push({ tick: changeBar * barTicks, action: 'retrigger',
+          active.pitchChanges.push({ tick, action: 'retrigger',
             pitch: transposeYamaha(note, harmony[changeBar], { toRoot: range.rtr === 4 }) });
         } else if (range.rtr === 5) {
           throw new Error(`Yamaha NOTE GENERATOR RTR is not supported for ${note.yamaha.name}; generator metadata is not present in this MIDI file.`);
         }
       }
-      return { ...note, pitch, pitchChanges };
+      return segments;
     }
     const inBar = notes.filter(n => n.tick >= bar * barTicks && n.tick < (bar + 1) * barTicks);
     const sourceChord = changes.filter(change => change.tick <= note.tick).at(-1)?.chord ??

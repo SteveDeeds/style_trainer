@@ -338,19 +338,17 @@ export async function verifyContinuousGameplay({ preserveMastery = false } = {})
       } else {
         for (let i = 0; i < 3; i++) completeLoop(true);
       }
-      check($('streak').querySelectorAll('.filled.pass').length === 3, 'All three LEDs stay lit until advancement applies');
+      check($('streak').querySelectorAll('.filled.pass').length === 3, 'All three LEDs celebrate the completed tempo');
       check(encouragements.at(-1)?.kind === 'advance', 'The third qualifying loop uses a longer achievement phrase');
       check(ENCOURAGEMENT_SAMPLES.advance.includes(encouragements.at(-1).file), 'Achievement phrases contain multiple syllables');
       check(transport.pending?.practiceSpeed === speed, `${speed}% speed queued after three qualifying loops`);
       completeLoop(true);
       check(transport.exercise.practiceSpeed === speed, `${speed}% speed applied at boundary`);
-      check($('streak').querySelectorAll('.filled.pass').length === 0, 'LEDs reset for the new tempo');
       check($('record').getAttribute('aria-pressed') === 'true', 'Record stays active through speed increase');
     }
     for (let i = 0; i < 3; i++) completeLoop(true);
-    check(transport.pending?.level === 2, 'Next density queued without stopping');
+    check(transport.exercise.level === 2 && !transport.pending, 'Next density starts immediately without stopping');
     check($('streak').querySelectorAll('.filled.pass').length === 3 && encouragements.at(-1)?.kind === 'advance', 'Density level-up lights the third LED and plays a longer phrase');
-    completeLoop(true);
     check(transport.exercise.level === 2 && $('level-badge').textContent.includes('LEVEL 2'), 'Notation and density UI follow the new exercise');
     for (let i = 0; i < 3; i++) completeLoop(false);
     check(transport.pending?.practiceSpeed === 75, 'Struggling queues a slower tempo');
@@ -364,10 +362,11 @@ export async function verifyContinuousGameplay({ preserveMastery = false } = {})
     check($('record').getAttribute('aria-pressed') === 'true', 'Record stays active after slowdown');
     for (let i = 0; i < 3; i++) completeLoop(false);
     check(transport.pending?.practiceSpeed === 50, 'Further struggle queues the 50% floor');
+    const directionsBeforeStop = directions.length;
     $('stop').click();
     check(transport.mode === 'stop', 'Explicit Stop still ends recording');
-    check($('practice-status').textContent.includes('60 BPM'), 'Stopping with a queued change keeps settings and notation in sync');
-    check(directions.length === 3, 'Explicit Stop does not play an extra cue');
+    check($('practice-status').textContent.includes('60 BPM'), 'Stopping keeps settings and notation in sync');
+    check(directions.length === directionsBeforeStop, 'Explicit Stop does not play an extra cue');
 
     $('layers').children[0].click();
     $('practice-speed').value = '125';
@@ -383,21 +382,24 @@ export async function verifyContinuousGameplay({ preserveMastery = false } = {})
     $('harmony-key').dispatchEvent(new Event('change'));
     $('randomize-chords').click();
     $('layers').children[3].click();
+    if (!preserveMastery) {
+      check(!$('layers').children[3].textContent.includes('✓'), 'Selecting level 4 alone does not award mastery');
+    }
     $('record').click();
     await waitForRecord();
     for (let i = 0; i < 3; i++) completeLoop(true);
     check($('layers').children[3].textContent.includes('✓'), 'Mastering level 4 immediately checks its own tile');
     check($('layers').children[3].getAttribute('aria-label').includes('mastered'), 'The level 4 checkmark has an accessible mastered label');
-    check($('streak').querySelectorAll('.filled.pass').length === 3, 'Mastery keeps all three LEDs lit until bonus speed applies');
-    check(transport.pending?.practiceSpeed === 125 && transport.pending?.level === 4, 'Level 4 mastery queues bonus speed at the same density');
+    check($('streak').querySelectorAll('.filled.pass').length === 3, 'Mastery celebrates with all three LEDs while bonus speed starts');
+    check(transport.exercise.practiceSpeed === 125 && transport.exercise.level === 4 && !transport.pending, 'Skipping to level 4 masters it and immediately starts bonus speed at the same density');
     check(JSON.stringify(fanfares.at(-1)) === JSON.stringify(masteryFanfarePitches('Dm')), 'Mastery fanfare follows the selected minor key');
     check(audio.celebrationVoices.size === 8, 'Mastery plays the special brass fanfare instead of the ordinary phrase');
     const directionsBeforeBonus = directions.length;
     completeLoop(true);
-    check(transport.exercise.practiceSpeed === 125 && transport.exercise.playbackBpm === 150, 'Bonus tempo applies at the next boundary');
+    check(transport.exercise.practiceSpeed === 125 && transport.exercise.playbackBpm === 150, 'Bonus tempo is active without an extra normal-speed pass');
     check(transport.mode === 'record' && directions.length === directionsBeforeBonus, 'Bonus transition continues recording without replacing the fanfare with an ordinary tempo cue');
-    check($('streak').querySelectorAll('.filled.pass').length === 0, 'Bonus speed starts a fresh LED count');
-    for (let i = 0; i < 3; i++) completeLoop(true);
+    check($('streak').querySelectorAll('.filled.pass').length === 1, 'The first bonus loop shows a fresh LED count');
+    for (let i = 0; i < 2; i++) completeLoop(true);
     check(transport.exercise.practiceSpeed === 125 && !transport.pending && transport.mode === 'record', 'Further mastery continues looping at the 125% cap');
     for (let i = 0; i < 3; i++) completeLoop(false);
     check(transport.pending?.practiceSpeed === 100, 'Struggling at bonus speed queues a slowdown to 100%');
@@ -812,7 +814,31 @@ export async function verifyDifficultyUI() {
   check($('section').options[2].disabled && $('section').options[2].textContent.includes('N/A'), 'Entirely silent sections are explicit and disabled');
   check($('focus').options.length === 2 && ![...$('focus').options].some(option => option.textContent.includes('Drums') || option.textContent.includes('silent')), 'Silent tracks are omitted rather than tagged');
   change('focus', '2:2');
-  change('section', '1');
+  change('harmony-key', 'Dm');
+  const originalRandom = Math.random;
+  try {
+    Math.random = () => .5;
+    change('section', '1');
+    check($('open-harmony').textContent.includes('Dm · Randomized') &&
+      $('harmony-summary').textContent === 'Gm7 → Fmaj7 → Gm7 → Fmaj7',
+    'Selecting a section generates random chords in the selected key');
+    const harmony = $('harmony-summary').textContent;
+    change('focus', '9:9');
+    check($('harmony-summary').textContent === harmony, 'Track changes preserve the generated section harmony');
+    change('focus', '2:2');
+    Math.random = () => 0;
+    change('section', '0');
+    check($('harmony-summary').textContent === 'Dm → Edim → Dm → Edim',
+      'Selecting another section generates a fresh progression rather than reusing chords');
+    $('restore-chords').click();
+    check($('open-harmony').textContent === 'Chord progression: Original', 'Source harmony can still be restored explicitly');
+    change('section', '1');
+    check($('open-harmony').textContent.includes('Randomized') &&
+      $('harmony-summary').textContent === 'Dm → Edim → Dm → Edim',
+    'Section selection randomizes again after source harmony was restored');
+  } finally {
+    Math.random = originalRandom;
+  }
   check($('focus').value === '2:2', 'Section changes preserve a still-playable track');
   check($('focus').options.length === 2 && ![...$('focus').options].some(option => option.textContent.includes('Bass')), 'New section hides the previously playable bass');
   check($('track-difficulty').textContent.includes('Medium') && $('track-difficulty').textContent.includes('96 BPM'), 'Track difficulty includes original-tempo context');

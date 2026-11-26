@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDemo } from '../src/midi.js';
-import { STYLE_PARTS, stylePartOf } from '../src/training.js';
+import { buildExercise, practiceExercise, Progression, STYLE_PARTS, stylePartOf } from '../src/training.js';
 import {
   TROPHIES,
   buildMasteryView,
@@ -97,6 +97,43 @@ test('unlocking the top level is distinct from mastering the top level', () => {
   assert.equal(qualifiesForDetailedMastery({
     completedLevel: 3, maxLevel: 4, nextLevel: 4, nextSpeed: 125,
   }), false);
+});
+
+test('skipping directly to level 4 earns and saves the same detailed mastery after three qualifying loops', () => {
+  for (const speed of [100, 125]) {
+    const state = initialMasteryState();
+    const leaf = catalog.leaves[1];
+    registerStyleCatalog(state, catalog);
+    const progression = new Progression(4);
+    progression.selectLevel(4);
+    const exercise = practiceExercise(buildExercise(createDemo(), { trackId: '1:1', level: 4 }), {
+      bpm: 96, normalBpm: 96, speed,
+    });
+    for (const score of [80, 95]) {
+      assert.equal(progression.submitExercise(score, exercise), null);
+      assert.equal(buildMasteryView(state).styles[0].sections[0].tracks[1].mastered, false);
+    }
+    const advancement = progression.submitExercise(80, exercise);
+    assert.ok(advancement);
+    recordAdvancementToMastery(state, {
+      ...contextFor(leaf),
+      completedLevel: exercise.level,
+      newLevel: progression.level,
+      isMastered: qualifiesForDetailedMastery({
+        completedLevel: exercise.level, maxLevel: exercise.maxLevel,
+        nextLevel: progression.level, nextSpeed: advancement.nextSpeed,
+      }),
+    });
+    let saved;
+    const storage = { setItem: (key, value) => { saved = value; }, getItem: () => saved };
+    assert.equal(saveMastery(state, storage), true);
+    const reloaded = loadMastery(storage);
+    const section = buildMasteryView(reloaded).styles[0].sections[0];
+    assert.equal(section.tracks[1].mastered, true);
+    assert.equal(section.tracks[1].highestLevel, 4);
+    assert.equal(section.tracks[0].mastered, false, 'skipping only credits the selected instrument');
+    assert.equal(reloaded.styles[catalog.styleName].mastered, false, 'other parts still need mastery');
+  }
 });
 
 test('v1 mastery migrates as legacy history without inventing detailed completion', () => {

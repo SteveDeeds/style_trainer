@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
 import { createDemo, parseMidi } from '../src/midi.js';
 import { buildExercise, buildStylePreview, diatonicChord, groupNotes, inferChord, initialHarmony, inputFeedback, LAYERS, LoopScore, medianTimingOffset, practiceExercise, Progression, randomHarmony, styleTracks, targetGroupAt, trackIdOf } from '../src/training.js';
 import { Transport } from '../src/transport.js';
@@ -126,6 +127,123 @@ test('ordinary polyphonic notes share their source channel without exhausting CA
   audio.silence();
 });
 
+test('ordinary notes and live input cannot share a borrowed pitch-shift channel', () => {
+  const messages = [];
+  const audio = new AudioEngine();
+  audio.context = {};
+  audio.soundfont = 7;
+  audio.synth = {
+    midiProgramSelect: (...args) => messages.push(['program', ...args]),
+    midiPitchWheelSensitivity: () => {},
+    midiNoteOn: (...args) => messages.push(['on', ...args]),
+    midiNoteOff: (...args) => messages.push(['off', ...args]),
+    midiPitchBend: (...args) => messages.push(['bend', ...args]),
+    midiAllSoundsOff: () => {},
+  };
+  const pad = { pitch: 57, velocity: 90, channel: 13, program: 48,
+    pitchChanges: [{ action: 'pitch', pitch: 60 }] };
+  audio.on(pad, 0);
+  const padChannel = messages.find(([type]) => type === 'on')[1];
+  audio.retune(pad, 60, 0);
+  const piano = { pitch: 60, velocity: 90, channel: padChannel, program: 4 };
+  audio.on(piano, 1);
+  const pianoChannel = messages.filter(([type]) => type === 'on').at(-1)[1];
+  assert.notEqual(pianoChannel, padChannel);
+  audio.on({ ...piano, pitch: 64 }, 2);
+  assert.equal(messages.filter(([type]) => type === 'on').at(-1)[1], pianoChannel);
+
+  const input = monitorNote(69, 90, { program: 25 });
+  input.channel = pianoChannel;
+  audio.on(input);
+  const inputChannel = messages.filter(([type]) => type === 'on').at(-1)[1];
+  assert.notEqual(inputChannel, pianoChannel);
+  assert.notEqual(inputChannel, padChannel);
+  audio.off(piano, 1);
+  audio.off({ ...piano, pitch: 64 }, 2);
+  audio.off(input);
+  assert.deepEqual(messages.filter(([type]) => type === 'off'),
+    [['off', pianoChannel, 60], ['off', pianoChannel, 64], ['off', inputChannel, 69]]);
+  assert.equal(audio.voices.size, 1);
+  assert.deepEqual(messages.filter(([type]) => type === 'bend').map(([, channel]) => channel), [padChannel]);
+  audio.off(pad, 0);
+  assert.equal(audio.voices.size, 0);
+});
+
+const coolPopPath = new URL('../public/styles/Pop&Rock/CoolPop.sty', import.meta.url);
+test('CoolPop Main A Dm to Am synth pitches match harmony across tracks and densities',
+  { skip: !existsSync(coolPopPath) }, () => {
+    const bytes = readFileSync(coolPopPath);
+    const style = parseMidi(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), 'CoolPop.sty');
+    const section = style.sections.findIndex(section => section.name === 'Main A');
+    assert.ok(section >= 0);
+    for (const kind of ['triad', 'seventh']) {
+      const harmony = [1, 5, 1, 5].map(degree => diatonicChord('C', degree, kind));
+      for (const track of styleTracks(style)) {
+        for (const level of [1, 2, 3, 4]) {
+          for (const mode of ['play', 'record']) {
+            const exercise = buildExercise(style, { section, bars: 4, trackId: track.id, level, harmony });
+            const audio = new AudioEngine();
+            audio.context = {};
+            audio.soundfont = 7;
+            const bends = new Map();
+            audio.synth = {
+              midiProgramSelect: (channel, _id, _bank, program) => {
+                assert.ok([...audio.voices.values()].filter(voice => voice.channel === channel)
+                  .every(voice => voice.note.program === program), 'Active voices must not share different instruments.');
+              },
+              midiPitchWheelSensitivity: () => {},
+              midiNoteOn: channel => {
+                assert.ok(![...audio.voices.values()].some(voice => voice.channel === channel && voice.isolated),
+                  'A pitch-shift channel must remain exclusive.');
+              },
+              midiNoteOff: () => {},
+              midiPitchBend: (channel, bend) => {
+                bends.set(channel, bend);
+                assert.fail('Training chord changes must use new attacks, not pitch bends.');
+              },
+              midiAllSoundsOff: () => {},
+            };
+            let now = 0;
+            const transport = new Transport({
+              now: () => now,
+              noteOn: (note, id) => audio.on(note, id),
+              noteOff: (note, id) => audio.off(note, id),
+              retune: (note, pitch, id) => audio.retune(note, pitch, id),
+              silence: () => audio.silence(),
+              guide: () => {},
+              onState: () => {},
+              onResult: () => {},
+              onLoop: () => {},
+              onError: error => { throw error; },
+            });
+            transport.loop = false;
+            transport.start(mode, exercise, 120);
+            clearInterval(transport.timer);
+            try {
+              const ticks = [...new Set(transport.events.map(event => event.tick))];
+              for (const tick of ticks) {
+                now = transport.origin + tick * transport.msPerTick;
+                transport.tick();
+                const chord = harmony[Math.min(3, Math.floor(tick / exercise.barTicks))];
+                for (const voice of audio.voices.values()) {
+                  if (voice.note.part === 'drums') continue;
+                  const actual = voice.basePitch + ((bends.get(voice.channel) ?? 8192) - 8192) * 12 / 8192;
+                  assert.ok(Math.abs(actual - voice.note.pitch) < .002,
+                    `${kind}, ${track.id}, level ${level}, ${mode}, tick ${tick}: wrong synth pitch.`);
+                  assert.ok(chord.chordIntervals.includes((voice.note.pitch - chord.root + 12) % 12),
+                    `${kind}, ${track.id}, level ${level}, ${mode}, tick ${tick}: outside chord.`);
+                }
+              }
+            } finally {
+              transport.stop();
+            }
+            assert.equal(audio.voices.size, 0);
+          }
+        }
+      }
+    }
+  });
+
 test('transport dispatches sustained CASM pitch changes without retriggering', () => {
   let now = 0;
   const calls = [];
@@ -178,7 +296,7 @@ test('LED test requires an input note and sends native channel-one on/off to tha
   await controller.testLight();
   assert.deepEqual(messages, [[0x90, 36, 60], [0x80, 36, 0]]);
 });
-import { buildNotationVoice, Notation, notationStaves, planNotationRhythm, prepareNotationBars, writtenPitch } from '../src/notation.js';
+import { buildNotationVoice, Notation, notationStaves, notationTieIndices, planNotationRhythm, prepareNotationBars, writtenPitch } from '../src/notation.js';
 
 test('playhead follows engraved note spacing and changes rows at bar boundaries', () => {
   const attributes = {};
@@ -567,6 +685,19 @@ test('held notes cross barlines without new source attacks and chords use their 
   assert.equal(first.size, 4);
   assert.equal(first.staccato, false);
   assert.equal(first.sources.length, 2);
+});
+test('notation ties only held common notes across a new chord attack', () => {
+  const exercise = rhythmExercise([[0, 3840, 60], [0, 1920, 65], [1920, 1920, 64]], undefined, 2);
+  exercise.target.forEach(note => { note.part = 'chords'; });
+  const definition = notationStaves(exercise.target)[0];
+  const bars = prepareNotationBars(exercise, [definition], 'C');
+  const first = bars[0].parts[0].entries.at(-1);
+  const second = bars[1].parts[0].entries[0];
+  assert.deepEqual(first.pitches, [60, 65]);
+  assert.deepEqual(second.pitches, [60, 64]);
+  assert.deepEqual(notationTieIndices(first, second), { first_indices: [0], last_indices: [0] });
+  assert.deepEqual(second.sources, [exercise.target[2], exercise.target[0]]);
+  assert.equal(bars[1].parts[0].ties.length, 0);
 });
 test('all planned measures fill exactly in simple and compound meters', () => {
   for (const meter of [{ numerator: 4, denominator: 4 }, { numerator: 6, denominator: 8 }]) {

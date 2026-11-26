@@ -208,7 +208,8 @@ export class AudioEngine {
   on(note, voiceId = null) {
     if (!this.context || (this.soundfont === null && !this.preview)) return;
     const shiftable = !!note.pitchChanges?.some(change => change.action === 'pitch');
-    const occupied = channel => [...this.voices.values()].some(voice => voice.channel === channel);
+    const voices = [...this.voices.values()];
+    const occupied = channel => voices.some(voice => voice.channel === channel);
     const allocateChannel = () => {
       const channel = Array.from({ length: 15 }, (_, index) => index < 9 ? index : index + 1)
         .find(candidate => candidate !== note.channel && !occupied(candidate));
@@ -216,8 +217,12 @@ export class AudioEngine {
       return channel;
     };
     const drumChannel = note.channel === 9 || note.part === 'drums';
+    const compatible = voice => !voice.isolated && voice.sourceChannel === note.channel && voice.note.program === note.program;
+    const shared = voices.find(compatible);
+    const sourceOccupied = voices.some(voice => voice.channel === note.channel && !compatible(voice));
+    // An idle source channel may have been borrowed by a sustained pitch-shift voice.
     const channel = this.preview || drumChannel ? note.channel :
-      shiftable ? allocateChannel() : note.channel;
+      shiftable ? allocateChannel() : shared?.channel ?? (sourceOccupied ? allocateChannel() : note.channel);
     const key = voiceId !== null && shiftable ? `voice:${voiceId}` : `${channel}:${note.pitch}`;
     const existing = this.voices.get(key);
     if (existing) { existing.count++; if (voiceId !== null) this.voiceIds.set(voiceId, key); return; }
@@ -227,7 +232,7 @@ export class AudioEngine {
       this.synth.midiProgramSelect(channel, this.soundfont, channel === 9 || note.part === 'drums' ? 128 : 0, note.program);
       if (shiftable) this.synth.midiPitchWheelSensitivity(channel, 12);
       this.synth.midiNoteOn(channel, note.pitch, note.velocity);
-      this.voices.set(key, { count: 1, note: playbackNote, channel, basePitch: note.pitch, isolated: shiftable });
+      this.voices.set(key, { count: 1, note: playbackNote, channel, sourceChannel: note.channel, basePitch: note.pitch, isolated: shiftable });
     } else {
       // Explicitly labeled lightweight preview, not a substitute for a GM SoundFont.
       const oscillator = this.context.createOscillator();
@@ -243,7 +248,7 @@ export class AudioEngine {
       oscillator.connect(gain);
       gain.connect(this.gain);
       oscillator.start();
-      this.voices.set(key, { count: 1, oscillator, gain, note: playbackNote, channel, basePitch: note.pitch, isolated: shiftable });
+      this.voices.set(key, { count: 1, oscillator, gain, note: playbackNote, channel, sourceChannel: note.channel, basePitch: note.pitch, isolated: shiftable });
     }
     if (voiceId !== null) this.voiceIds.set(voiceId, key);
     if (note && typeof note === 'object') this.noteKeys.set(note, key);

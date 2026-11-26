@@ -82,6 +82,36 @@ export class Transport {
     this.pendingBpm = bpm;
     this.prepareScore(this.cycle + 1, exercise);
   }
+  advanceExercise(exercise, bpm = this.bpm) {
+    if (this.mode !== 'record' || !this.loop) {
+      throw new Error('Immediate exercise advancement requires looping Record mode.');
+    }
+    // Scoring includes late input, so the outgoing pattern may have begun another pass.
+    // Replace that partial pass with a full new loop rather than repeating it.
+    const startTime = this.now();
+    if (startTime >= this.origin + (this.cycle + 1) * this.duration) this.cycle++;
+    this.silence({ feedback: false });
+    this.activeNotes.clear();
+    this.guide([]);
+    this.exercise = exercise;
+    this.bpm = bpm;
+    this.pending = null;
+    this.pendingBpm = null;
+    this.msPerTick = 60000 / bpm / exercise.ppq;
+    this.duration = exercise.durationTicks * this.msPerTick;
+    this.beatMs = 60000 / bpm * 4 / exercise.meter.denominator;
+    this.origin = startTime - this.cycle * this.duration;
+    this.position = 0;
+    this.lastBeat = null;
+    this.events = this.makeEvents(exercise);
+    this.eventIndex = 0;
+    this.groupIndex = 0;
+    this.scores.clear();
+    this.prepareScore(this.cycle, exercise);
+    this.prepareScore(this.cycle + 1, exercise);
+    this.onLoop(this.cycle + 1);
+    this.onState();
+  }
   tick() {
     if (this.mode === 'stop') return;
     const now = this.now();

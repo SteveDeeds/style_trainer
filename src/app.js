@@ -205,11 +205,11 @@ document.querySelector('#app').innerHTML = `
     <p><b>Browsing styles</b> opens a large workspace overlay with search, sorting, and folder, tempo-band, meter and difficulty filter buttons. No buttons selected means all; multiple buttons in a group match either choice. Ratings describe recurring Main-section grooves, grouping small performance offsets and recognizing triplets. Harder fills are separate. Analysis is cached locally and refreshed when source bytes or rating rules change. Broken sources are excluded, with errors listed separately; original files are untouched.</p>
     <p><b>Range</b> lets you drill any individual bar. At full-pattern settings and the original base BPM, <b>Speed</b> advances through 50% → 75% → 100% after three loops each scoring ${QUALIFYING_SCORE}% or higher, not necessarily in a row. Recording continues: "pick it up" or "come on" signals a tempo increase at a loop boundary. An average below 60% over the last three loops slows one step (125% → 100% → 75% → 50%) with a "drop" or "lay back" sample, keeping your density level. At 100%, three qualifying loops pass the density level without a tempo-change cue. Mastering level 4 saves its checkmark, plays an in-key trumpet-style fanfare (unless SFX is None), and moves to 125% bonus speed without stopping. You can also select 125% at any level without unlocking it; speed never automatically exceeds 125%. Changing tempo or density starts a fresh qualifying-loop count. Single-bar drills, 25%/90% speeds and a lowered base BPM remain practice-only. Loop off still finishes one pass and stops.</p>
     <p>The score emphasizes <b>note attacks</b>: short release rests can become a longer note, with a staccato dot for clearly short articulation. Meaningful rests remain. Ties are reserved for beat/bar boundaries; no automatic tenuto or legato is inferred. Audio and scoring retain source timing.</p>
-    <p><b>style</b> opens the local library, import and demo controls. <b>Devices & Audio</b> contains MIDI ports, SoundFont loading, Preview synth, click sound and diagnostics. Its speaker and keyboard icons show audio readiness and MIDI input connection; red slashed icons mean unavailable. <b>Chord progression</b> offers key selection, randomization and restore. Enable <b>On-screen keys</b> for playable pads; MIDI works with them hidden. Click a level indicator while stopped to inspect any density.</p>
+    <p><b>style</b> opens the local library, import and demo controls. <b>Devices & Audio</b> contains MIDI ports, SoundFont loading, Preview synth, click sound and diagnostics. Its speaker and keyboard icons show audio readiness and MIDI input connection; red slashed icons mean unavailable. <b>Chord progression</b> offers key selection, randomization and restore. Enable <b>On-screen keys</b> for playable pads; MIDI works with them hidden. Click a level indicator while stopped to skip ahead for the same credit. Three full-pattern recorded loops at ${QUALIFYING_SCORE}% or higher at normal tempo on level 4 master that section/instrument without playing the easier levels. Selection alone does not award credit. Confirmed density advances and the mastery bonus start a fresh loop immediately after scoring, without repeating the passed level or adding a count-in.</p>
     <p><b>Sound effects</b> in Devices & Audio lets you choose <b>Band leader</b> for spoken samples (the default), <b>Video game</b> for short tones and arpeggios, or <b>None</b> to silence encouragement and tempo-change cues. Instrument audio, the metronome, scoring and LEDs are unchanged. Choose while stopped; the preference is saved in this browser.</p>
     <p>Your last loaded style is saved in this browser and restored while stopped, even if its original file or folder is unavailable. Previewing a style does not replace that saved copy. Selected MIDI input and LED output ports are remembered too, including Off. After the first connection, MIDI reconnects automatically when permission is already granted or the remembered device is plugged back in. Otherwise use <b>Connect MIDI</b>. Automatic restoration never starts playback or loads sounds.</p>
     <p><b>login</b> opens the account controls in Mastery; choose <b>Sign in with Google</b> to sync your scores, levels, mastery and trophies across browsers, computers and the hosted app. When signed in, the header shows your initials and <b>logout</b>. Signed-out progress stays in this browser. The merge checkbox copies that signed-out progress into the account you choose; automatic sign-in restoration does not copy it. Cloud errors do not erase local account progress. Wait for <b>Progress synced</b> before moving to another device; use <b>Retry sync</b> after an error.</p>
-    <p>Files are processed locally. Yamaha CASM source chords, NTR/NTT rules, guitar-tuning voicing, pitch limits and RTR note actions guide randomized-harmony playback; ordinary MIDI uses inferred harmony. Guitar voicing is an approximation, not Yamaha firmware's proprietary generator. NOTE GENERATOR RTR requires style-specific data not carried by the imported MIDI and is reported as unsupported. Pitch-shift RTR uses one synth channel per sustained voice and reports exhaustion. Tempo is fixed to the selected BPM. Notation quantizes to sixteenths; scoring uses original timing.</p>
+    <p>Files are processed locally. Yamaha CASM source chords, NTR/NTT rules, guitar-tuning voicing, pitch limits and RTR note actions guide randomized-harmony playback; ordinary MIDI uses inferred harmony. For training, Pitch Shift and Pitch Shift to Root become new playable attacks when the pitch changes, rather than bends. Common notes and unchanged chords stay held. Guitar voicing is an approximation, not Yamaha firmware's proprietary generator. NOTE GENERATOR RTR requires style-specific data not carried by the imported MIDI and is reported as unsupported. Tempo is fixed to the selected BPM. Notation quantizes to sixteenths; scoring uses source timing plus these chord-change attacks.</p>
     <p>Use Chrome or Edge on localhost/HTTPS for MIDI. For Launchpad X LEDs, choose LPX MIDI (second Windows interface) and a compatible Lighting Custom layout. Channel 1 provides steady colour. No SysEx is sent. Generic MIDI keyboards may not support LEDs.</p>
     <p>The supplied JJazzLab SF2 is large (~340 MiB). The first load may take a few seconds. Use a smaller licensed GM SF2 or explicitly select Preview synth for lightweight practice. Preview audio is not GM-quality.</p>
   </dialog>
@@ -409,7 +409,7 @@ const transport = new Transport({
     persistMastery();
     const unlockedTrophies = [...loopRes.unlocked];
 
-    // Results arrive after the next loop has started; ignore old settings while a change is pending.
+    // Ignore any result from settings that have already been replaced.
     const canSubmit = !transport.pending && scoredExercise === transport.exercise;
     if (canSubmit) completedQualifyingScores = null;
     const previousQualifyingScores = [...progression.qualifyingScores];
@@ -435,7 +435,7 @@ const transport = new Transport({
       const leveledUp = progression.level > scoredExercise.level;
       if (advancement.nextSpeed) $('practice-speed').value = String(advancement.nextSpeed);
       if (advancement.nextSpeed || leveledUp) {
-        queuePracticeChange(makeExercise());
+        queuePracticeChange(makeExercise(), leveledUp || isMastered);
       }
 
       const advRes = recordAdvancementToMastery(mastery, {
@@ -454,11 +454,11 @@ const transport = new Transport({
       mastery = advRes.mastery;
       persistMastery();
       unlockedTrophies.push(...advRes.unlocked);
-      if (isMastered) updateDensity();
+      updateDensity();
 
-      notify(isMastered ? `Level ${maxLevel} mastered ✓! ${advancement.nextSpeed === 125 ? '125% bonus speed starts at the next loop.' : 'Keep playing at your selected speed.'}${fanfareNotice}` :
+      notify(isMastered ? `Level ${maxLevel} mastered ✓! ${advancement.nextSpeed === 125 ? '125% bonus speed starts now.' : 'Keep playing at your selected speed.'}${fanfareNotice}` :
         advancement.nextSpeed ? `Congratulations! Three loops scored ${QUALIFYING_SCORE}% or higher at ${scoredExercise.practiceSpeed}%. Speed increases to ${advancement.nextSpeed}% at the next loop, at level ${progression.level}. Keep playing!` :
-        leveledUp ? `Congratulations! Three loops scored ${QUALIFYING_SCORE}% or higher. Level ${progression.level} unlocked for the next loop. Keep playing!` :
+        leveledUp ? `Congratulations! Three loops scored ${QUALIFYING_SCORE}% or higher. Level ${progression.level} starts now. Keep playing!` :
         `Congratulations! Three loops scored ${QUALIFYING_SCORE}% or higher on the top level. Pattern mastered! Keep playing.`);
     }
 
@@ -490,7 +490,6 @@ const transport = new Transport({
 });
 
 function showPracticeChange(nextExercise, cue = true) {
-  if (transport.loop) completedQualifyingScores = null;
   const masteryBonus = exercise.level === exercise.maxLevel && exercise.practiceSpeed === 100 && nextExercise.practiceSpeed === 125;
   if (cue && !masteryBonus && nextExercise.playbackBpm !== exercise.playbackBpm) {
     audio.tempoChange(nextExercise.playbackBpm < exercise.playbackBpm ? 'down' : 'up');
@@ -502,8 +501,9 @@ function showPracticeChange(nextExercise, cue = true) {
   updateExerciseDescription();
   updateProgress();
 }
-function queuePracticeChange(nextExercise) {
-  if (transport.loop) transport.queueExercise(nextExercise, nextExercise.playbackBpm);
+function queuePracticeChange(nextExercise, immediate = false) {
+  if (transport.loop && immediate) transport.advanceExercise(nextExercise, nextExercise.playbackBpm);
+  else if (transport.loop) transport.queueExercise(nextExercise, nextExercise.playbackBpm);
   else showPracticeChange(nextExercise);
 }
 function stopPractice() {
@@ -715,15 +715,16 @@ function persistMastery() {
 }
 function updateDensity() {
   const layers = trackLayers();
-  const mastered = leafProgress(mastery, selectedMasteryContext()).mastered;
+  const saved = leafProgress(mastery, selectedMasteryContext());
+  const unlockedLevel = Math.max(1, saved.highestLevel);
   $('level-badge').textContent = `LEVEL ${progression.level} / ${layers.length}`;
   $('density-name').textContent = layers[progression.level - 1];
   $('layers').replaceChildren(...layers.map((layer, i) => {
     const element = document.createElement('button');
     element.type = 'button';
-    element.className = `layer ${i + 1 <= progression.level ? 'unlocked' : ''} ${i + 1 === progression.level ? 'current' : ''}`;
-    const completed = i + 1 < progression.level || (mastered && i + 1 === layers.length);
-    element.title = `Debug: select level ${i + 1} — ${layer}${completed ? ' · mastered' : ''}`;
+    element.className = `layer ${i + 1 <= unlockedLevel ? 'unlocked' : ''} ${i + 1 === progression.level ? 'current' : ''}`;
+    const completed = i + 1 < saved.highestLevel || saved.mastered;
+    element.title = `Select level ${i + 1} — ${layer}${completed ? ' · mastered' : ''}. Skip ahead for the same credit at full-pattern, normal-tempo settings.`;
     element.setAttribute('aria-label', `Select level ${i + 1}: ${layer}${completed ? ' (mastered)' : ''}`);
     element.setAttribute('aria-pressed', String(i + 1 === progression.level));
     element.disabled = busy || transport.mode !== 'stop';
@@ -734,7 +735,7 @@ function updateDensity() {
         completedQualifyingScores = null;
         history = [];
         rebuild();
-        notify(`Debug: level ${i + 1} selected. Scores and qualifying-loop count reset.`);
+        notify(`Level ${i + 1} selected. Skip ahead for the same credit: record three full-pattern loops at ${QUALIFYING_SCORE}% or higher at normal tempo to ${i + 1 === layers.length ? 'master this part' : 'pass this level and the easier levels'}. Qualifying-loop count reset.`);
       } catch (error) { reportError(error); }
     });
     element.innerHTML = `<span>${completed ? '✓' : String(i + 1).padStart(2, '0')}</span>`;
@@ -771,7 +772,7 @@ function updateProgress() {
   const qualifyingScores = completedQualifyingScores ?? progression.qualifyingScores;
   const count = qualifyingScores.length;
   const progressText = `${count}/3 loops at ${QUALIFYING_SCORE}%+ (not necessarily consecutive)`;
-  $('streak-label').textContent = completedQualifyingScores ? `${progressText} · ${transport.pending ? 'advancing at the next loop' : 'achievement complete'}` :
+  $('streak-label').textContent = completedQualifyingScores ? `${progressText} · achievement complete` :
     exercise?.nextSpeed != null ? `${progressText} · increase speed to ${exercise.nextSpeed}%` :
     exercise?.practiceOnly ? 'Practice only — these scores do not count toward level-up' :
     `${progressText} · ${progression.level === progression.maxLevel ? 'master this pattern' : 'advance'}`;
@@ -1753,8 +1754,9 @@ $('harmony-key').addEventListener('change', () => {
 for (const id of ['focus', 'bars', 'section', 'bpm']) $(id).addEventListener('change', () => {
   try {
     if (!$('bpm').checkValidity()) throw new Error('Tempo must be between 30 and 240 BPM.');
-    if (id === 'bars' || id === 'section') randomizedHarmony = null;
+    if (id === 'bars') randomizedHarmony = null;
     if (id === 'section') {
+      randomizedHarmony = randomHarmony($('harmony-key').value, Number($('bars').value));
       const start = style.sections[Number($('section').value)].start;
       $('bpm').value = Math.round(style.tempos.filter(t => t.tick <= start).at(-1)?.bpm ?? 120);
       updateTracks();

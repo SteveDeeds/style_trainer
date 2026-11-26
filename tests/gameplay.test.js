@@ -234,7 +234,86 @@ for (const [from, to] of [[75, 100], [100, 75], [75, 50]]) {
   });
 }
 
-test('density progression continues and ignores outgoing loops until the new density starts', () => {
+test('density progression starts a full new loop immediately after the third qualifying result', () => {
+  for (const latency of [0, 80, 400]) {
+    const h = harness();
+    const progression = new Progression(4);
+    let changes = 0;
+    h.transport.onResult = (result, loop, exercise) => {
+      if (exercise !== h.transport.exercise) return;
+      if (progression.submitExercise(result.score, exercise)) {
+        changes++;
+        h.transport.advanceExercise(exerciseAt(100, progression.level), 120);
+      }
+    };
+    try {
+      h.transport.latencyMs = latency;
+      h.transport.start('record', exerciseAt(100), 120);
+      h.advance(0);
+      const countInBeats = h.beats.filter(beat => beat.countIn).length;
+      for (let cycle = 0; cycle < 3; cycle++) {
+        const start = 2000 + cycle * 2000;
+        h.advance(start);
+        assert.equal(h.transport.input(60, true, start + latency), true);
+        h.advance(start + 2000);
+        h.advance(start + 2000 + 125 + latency + 1);
+      }
+      assert.equal(changes, 1);
+      assert.equal(h.transport.exercise.level, 2, 'no extra pass at the old density');
+      assert.equal(h.transport.position, 0, 'new density starts with its full pattern');
+      assert.equal(h.transport.pending, null);
+      assert.equal(progression.streak, 0);
+      const score = h.transport.scores.get(h.transport.cycle);
+      assert.equal(score.startTime, 8126 + latency);
+      assert.equal(score.expected[0].hit, false, 'partial outgoing pass does not earn new-level credit');
+      assert.equal(h.transport.input(60, true, score.startTime + latency), true);
+      h.advance(score.endTime);
+      h.advance(score.endTime + 125 + latency + 1);
+      assert.equal(progression.streak, 1);
+      assert.equal(h.beats.filter(beat => beat.countIn).length, countInBeats, 'no additional count-in');
+      assert.equal(h.transport.mode, 'record');
+    } finally { h.transport.stop(); }
+  }
+});
+
+test('immediate speed changes preserve final grace-window credit and start fresh scoring', () => {
+  for (const [from, to] of [[50, 75], [100, 75], [100, 125]]) {
+    const h = harness();
+    const old = exerciseAt(from, 4);
+    const halfTolerance = 60000 / old.playbackBpm / 4;
+    old.groups = [{
+      tick: old.durationTicks - halfTolerance / 2 / (60000 / old.playbackBpm / old.ppq),
+      pitches: [60], notes: [],
+    }];
+    const next = exerciseAt(to, 4);
+    try {
+      h.transport.latencyMs = 80;
+      h.transport.start('record', old, old.playbackBpm);
+      const score = h.transport.scores.get(0);
+      const boundary = score.endTime;
+      h.transport.onResult = (result, loop, exercise) => {
+        h.results.push({ ...result, loop, exercise });
+        h.transport.advanceExercise(next, next.playbackBpm);
+      };
+      h.advance(score.startTime);
+      h.advance(boundary);
+      assert.equal(h.transport.input(60, true, boundary + score.halfTolerance / 2 + 80), true);
+      h.advance(boundary + score.halfTolerance + 81);
+      assert.equal(h.results[0].score, 50);
+      assert.equal(h.results[0].exercise, old);
+      assert.equal(h.transport.exercise, next);
+      assert.equal(h.transport.position, 0);
+      const fresh = h.transport.scores.get(h.transport.cycle);
+      assert.equal(fresh.msPerTick, 60000 / next.playbackBpm / next.ppq);
+      assert.equal(fresh.startTime, boundary + score.halfTolerance + 81);
+      assert.equal(fresh.expected[0].hit, false);
+      assert.equal(h.transport.input(60, true, fresh.startTime + 80), true);
+      assert.equal(fresh.expected[0].credit, 1);
+    } finally { h.transport.stop(); }
+  }
+});
+
+test('queued density changes still wait for a boundary when explicitly requested', () => {
   const h = harness();
   const progression = new Progression(2);
   const first = exerciseAt(100);

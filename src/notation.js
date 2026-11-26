@@ -50,7 +50,10 @@ export function planNotationRhythm(exercise, definition) {
   for (let index = 0; index < attacks.length; index++) {
     const unit = attacks[index];
     if (cursor < unit) spans.push({ unit: cursor, size: unit - cursor, sources: [] });
-    const sources = events.get(unit);
+    const sources = [...events.get(unit)];
+    for (const earlier of attacks.filter(attack => attack < unit)) {
+      sources.push(...events.get(earlier).filter(note => note.tick + note.duration > unit * unitTicks));
+    }
     const next = attacks[index + 1] ?? totalUnits;
     const available = next - unit;
     const sounding = Math.max(...sources.map(note => (note.tick + note.duration) / unitTicks - unit));
@@ -108,6 +111,16 @@ export function planNotationRhythm(exercise, definition) {
   return bars;
 }
 
+export function notationTieIndices(previous, entry) {
+  if (!previous || !entry) return null;
+  const pitches = [...new Set(entry.sources.filter(source => previous.sources.includes(source)).map(writtenPitch))];
+  if (!pitches.length) return null;
+  return {
+    first_indices: pitches.map(pitch => previous.pitches.indexOf(pitch)),
+    last_indices: pitches.map(pitch => entry.pitches.indexOf(pitch)),
+  };
+}
+
 export function buildNotationVoice(exercise, definition, bar, key, showChord = false, rhythm = planNotationRhythm(exercise, definition)) {
   const { clef } = definition;
   const tickables = [];
@@ -129,11 +142,13 @@ export function buildNotationVoice(exercise, definition, bar, key, showChord = f
     if (event.staccato) note.addModifier(new Articulation('a.').setPosition(3), 0);
     if (group.length) {
       const previous = entries.at(-1);
-      if (event.continuation && previous?.attackUnit === event.attackUnit) ties.push(new StaveTie({
+      const entry = { note, sources: group, pitches, attackUnit: event.attackUnit, continuation: event.continuation };
+      const indices = notationTieIndices(previous, entry);
+      if (indices) ties.push(new StaveTie({
         first_note: previous.note, last_note: note,
-        first_indices: pitches.map((_, i) => i), last_indices: pitches.map((_, i) => i),
+        ...indices,
       }));
-      entries.push({ note, sources: group, pitches, attackUnit: event.attackUnit, continuation: event.continuation });
+      entries.push(entry);
     }
     tickables.push(note);
   }
@@ -223,13 +238,13 @@ export class Notation {
       if (bar > 0) parts.forEach((part, i) => {
         const entry = part.entries[0];
         const previous = bars[bar - 1].parts[i].entries.at(-1);
-        if (!entry?.continuation || previous?.attackUnit !== entry.attackUnit) return;
-        const indices = entry.pitches.map((_, index) => index);
+        const indices = notationTieIndices(previous, entry);
+        if (!indices) return;
         if (first) {
-          barlineTies.push(new StaveTie({ first_note: previous.note, first_indices: indices, last_indices: indices }));
-          barlineTies.push(new StaveTie({ last_note: entry.note, first_indices: indices, last_indices: indices }));
+          barlineTies.push(new StaveTie({ first_note: previous.note, ...indices }));
+          barlineTies.push(new StaveTie({ last_note: entry.note, ...indices }));
         } else barlineTies.push(new StaveTie({
-          first_note: previous.note, last_note: entry.note, first_indices: indices, last_indices: indices,
+          first_note: previous.note, last_note: entry.note, ...indices,
         }));
       });
       allTies.forEach(tie => tie.setContext(context).draw());
