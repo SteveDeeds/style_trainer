@@ -467,14 +467,19 @@ markers follow the engraved note spacing, including unequal rhythmic spacing.
   the quiz's final ±1/16-note scoring grace window.
 - **Three eligible loops each scoring ≥80%** unlock the next density
   layer without stopping recording. Once scoring's final ±1/16-note grace
-  window closes, density advances immediately start a full new loop with no new count-in
-  and no extra pass through the completed level. Any partial outgoing pass that
-  began during that grace window is discarded. Mastering **Level 4 at 100%** saves a
+  window closes, density and tempo changes start a full new pattern on the
+  **next bar's downbeat**, using the existing beat grid with no new count-in.
+  Backing continues until that downbeat; any outgoing partial pass is not scored.
+  Mastering **Level 4 at 100%** saves a
   checkmark on its tile, plays an in-key trumpet-style fanfare, and starts
   **Play by memory** without stopping, hiding the last bar first.
   Each single loop scoring **≥80%** hides another bar; a loop **below 80%**
   restores one bar (never more than the full pattern). Pass a loop with every
   bar hidden to start **125% bonus speed**, still entirely by memory.
+  Hiding or restoring bars updates the existing score without rebuilding the
+  notation, restarting backing, or resetting the playback clock. If a bar has
+  already started before its visibility changes, that partial-memory pass does
+  not qualify; the next full pass uses the new visibility.
   Bonus-memory loops use the same one-bar hide/restore rule at 125%.
   Hidden bars show “Play by memory” instead of notation. Target piano highlights,
   controller guidance and upcoming-shape hints are hidden for those bars;
@@ -730,9 +735,12 @@ practiced section and instrument resumes its saved density level. Single-bar
 drills, reduced speed, and a lowered BPM can improve best-score history but
 cannot award detailed mastery. Manually selecting a higher density is eligible
 for the same advancement and mastery credit at full-pattern, normal-tempo settings.
-Previously mastered parts also enter memory practice on return. The furthest
-hidden-bar checkpoint and memory achievements are saved and synced per
-section/instrument; temporary restored bars do not erase earned checkpoints.
+Loading a part or changing its section, length, or harmony shows every bar,
+even if that part was previously mastered. Three qualifying full-density loops
+of the current pattern are required before memory practice starts; new chords
+never inherit hidden bars from an older progression. Earned levels and mastery
+remain intact. The furthest hidden-bar achievement and memory awards are saved
+and synced per section/instrument; they do not automatically hide a new pattern.
 Single-bar drills and reduced-speed practice leave memory progression untouched.
 
 Existing trophies remain earned. New rewards are **Off the Page** (an 80%+
@@ -774,38 +782,88 @@ programs 33–40 (one-based), or a track
 name containing "bass", identify bass. Other pitched tracks are harmonic parts.
 All levels are cumulative filters of source notes and the chord-change attacks
 derived from randomized Yamaha harmony, not generated practice patterns.
-Drums use instrument/pulse filters, never forced note-count
-quotas: entire kick and snare/cross-stick patterns remain intact, Level 3 adds
-only hi-hats on the pulse, and Level 4 adds offbeat hats and all other percussion.
-Adjacent drum levels may legitimately match if the source lacks the added part.
-For pitched parts, within each bar, notes are ranked by musical priority and
-distance from the beat. Levels keep strictly nested prefixes of that ranking:
-a non-empty bar exposes at least one note at Level 1, two when available at
-Level 2, three when available at Level 3, and every source note at Level 4.
-Sparse bars clamp to the notes they contain. Randomized Yamaha harmony can add
+Four cumulative levels use part-specific musical priorities:
+
+- **Chord accompaniment (piano, guitar, organ):** Level 1 selects one source
+  voice on each of the first two pulses; Level 2 adds the other voices at those
+  attacks; Level 3 adds remaining on-pulse notes; Level 4 includes everything.
+  Each chord shape uses that bar's actual source voices: fewer tones in one bar
+  do not cause extra tones in another bar to be treated as rhythmic variations.
+  Complete the early shapes before adding later attacks, and complete on-pulse
+  shapes before adding offbeats. If the source has no offbeats, reserve the last
+  later on-pulse attack for Level 4. If there are only early attacks, add
+  consistent extra voices in stages instead, completing the first early shape
+  before the second. Level 1's chosen early voices remain unchanged.
+  In 4/4, Level 1 attacks on beats 1 and 2 leave beats 3 and 4 for preparation.
+  Roots are preferred when present, with nearby voices preferred to register
+  jumps. Without early on-pulse attacks, use the first existing early attack,
+  or the first available attack if the early portion is silent. Held source
+  notes keep their durations; preparation space means no new attacks.
+- **Bass:** early on-pulse roots, remaining on-pulse roots, other on-pulse notes,
+  then all offbeats and passing notes.
+- **Drums:** kick notes, snare/cross-stick notes, on-pulse hi-hats, then all
+  remaining percussion and fills.
+- **Yamaha Pad parts:** one voice at each entry, a second voice, a third voice,
+  then the full voicing.
+- **Yamaha Phrase parts:** strong-pulse notes (first and middle pulses),
+  remaining on-pulse notes, strongest-velocity offbeats in each bar, then
+  the full phrase. Ordinary MIDI without part metadata uses the chord rules.
+
+Compound meters use dotted-quarter pulses; other meters use their indicated
+beat unit. Short meters leave the latter portion of the bar for preparation.
+The priorities are planned across the whole exercise, not percentage quotas
+per bar. Every available level adds at least one distinct playable pitch/onset,
+while retaining all earlier notes. With four or more playable notes, all four
+levels differ. With fewer than four, notes are introduced progressively and
+higher levels repeat once the complete pattern is reached. Duplicate source
+notes of the same pitch at the same onset count as one playable input.
+When a normal priority would exhaust the pattern too early, notes are reserved
+for later levels. Each bar's musical subset is selected independently, and
+fallback additions cover all nonempty bars before extending a denser bar.
+Musical stages take priority over repetition: a recurring offbeat must not
+outrank an on-pulse note that belongs to an earlier stage. For drums and
+single-line/voice-based parts, recurring rhythmic positions and instrument/voice
+roles take priority within their stage over bar-specific variations.
+Where the source permits it, early levels teach the
+same groove in every active bar, reserving whole recurring gestures for the
+next level instead of adding a different leftover note in each bar. Kick and
+snare variants share their instrument role; pitched voices may change pitch
+with the harmony. Small onset offsets within 6% of a pulse count as the same
+rhythmic position for selection only; original timestamps remain unchanged.
+When a recurring core exists, its unique variations are deferred to Levels 3-4;
+chord accompaniment instead preserves each bar's chord shape.
+Missing source notes are never
+copied from another bar, and extremely sparse patterns may still need partial
+gestures to preserve four distinct levels.
+Within the available note budget, Levels 1-3 expose at least one, two and three
+playable notes per bar respectively; equal priorities grow across bars rather
+than exhausting bar 1 first. Drum fallbacks prefer on-pulse attacks. Extremely
+sparse exercises still reserve notes to keep all four levels distinct.
+Level 4 always retains every source note, including duplicates. These density
+rules do not change the Easy / Medium / Hard source-pattern ratings.
+
+Randomized Yamaha harmony can add
 the chord-change attacks described above; density levels filter those attacks
 alongside source notes. Otherwise, pitches,
 onset times, durations, and velocities are preserved (durations are clipped at
 section/exercise boundaries).
 
-| Priority | Drums | Bass and chords |
-|---|---|---|
-| 1 | All kicks (33/35/36), on or off the beat | Root notes on the main beats |
-| 2 | Add snares and side stick (31/37/38/40), on or off the beat | Add root notes off the beat |
-| 3 | Add on-pulse hi-hats (GM 42/44/46) | Add other notes on the main beats |
-| 4 | Everything else, including snare rolls, rimshots, cymbals, toms and fills | All remaining source notes |
+| Priority | Drums | Bass | Chord accompaniment |
+|---|---|---|---|
+| 1 | Kicks (33/35/36), on or off the beat | Early on-pulse roots | One voice at early attacks in every bar |
+| 2 | Snares and side stick (31/37/38/40), on or off the beat | Remaining on-pulse roots | Other voices at those attacks |
+| 3 | On-pulse hi-hats (GM 42/44/46) | Other on-pulse notes | Remaining on-pulse attacks |
+| 4 | Everything else, including cymbals, toms and fills | All remaining source notes | All remaining source notes |
 
 These categories affect training density and staff placement only. Playback
 keeps each source MIDI pitch, kit program and velocity; side stick 37 is not
 remapped to snare 38, and soft kick 33 is not remapped to kick 36.
 
-In 4/4, main beats are the four quarter-note beats. Other meters use the
-time-signature denominator's beat unit, except Level 3 drum hats in compound
-6/8, 9/8 and 12/8: these use dotted-quarter pulses. Drum pulse tolerance is 6%
-of the pulse, allowing small performance timing offsets.
-For pitched parts, other meters use the
-time-signature denominator's beat unit. Onsets within 6% of that unit are treated
-as on-beat to accommodate humanized MIDI; they are never moved onto the grid.
+In 4/4, main pulses are the four quarter-note beats. Simple meters use the
+time-signature denominator's beat unit; compound 6/8, 9/8 and 12/8 use
+dotted-quarter pulses for both drums and pitched parts. Onsets within 6% of a
+pulse are treated as on-pulse to accommodate humanized MIDI; they are never
+moved onto the grid.
 Roots match by pitch class in any octave. Yamaha parts use their authored CASM
 source roots when not randomized, and the generated chord roots when randomized.
 For ordinary MIDI without Yamaha policies, chord roots are inferred from sounding

@@ -178,7 +178,13 @@ export class Notation {
     this.element.scrollTop = 0;
     this.previousBar = null;
     this.feedbackEntries = [];
+    this.allFeedbackEntries = [];
     this.feedbackMarks = [];
+    this.memoryBars = [];
+    this.memoryTies = [];
+    this.drumLegend = null;
+    this.svg = null;
+    this.exercise = exercise;
     const staffDefinitions = notationStaves(exercise.target);
     const hasBass = staffDefinitions.some(staff => staff.annotation === '8vb');
     if (!staffDefinitions.length) {
@@ -214,7 +220,8 @@ export class Notation {
       const x = 12 + column * staveWidth;
       const y = row * rowHeight + 28;
       const first = column === 0;
-      const hidden = memoryBarHidden(exercise, bar * exercise.barTicks);
+      const slot = context.openGroup('practice-bar');
+      const content = context.openGroup('bar-notes');
       const staves = [];
       const { parts, formatter } = bars[bar];
       const voices = parts.map(part => part.voice);
@@ -229,33 +236,36 @@ export class Notation {
           stave.addTimeSignature(`${exercise.meter.numerator}/${exercise.meter.denominator}`);
         } else stave.setBegBarType(Barline.type.NONE);
         stave.setContext(context);
-        if (!hidden) stave.draw();
+        stave.draw();
         staves.push(stave);
       }
       const noteStartX = Math.max(...staves.map(stave => stave.getNoteStartX()));
       staves.forEach(stave => stave.setNoteStartX(noteStartX));
       formatter.format(voices, staves[0].getNoteEndX() - noteStartX - 14);
-      if (!hidden) voices.forEach((voice, i) => voice.draw(context, staves[i]));
-      if (!hidden) parts.forEach((part, i) => part.entries.forEach(entry => this.feedbackEntries.push({
+      voices.forEach((voice, i) => voice.draw(context, staves[i]));
+      parts.forEach((part, i) => part.entries.forEach(entry => this.feedbackEntries.push({
         ...entry, stave: staves[i], definition: staffDefinitions[i], bar,
       })));
-      if (!hidden && bar > 0 && !memoryBarHidden(exercise, (bar - 1) * exercise.barTicks)) parts.forEach((part, i) => {
+      if (bar > 0) parts.forEach((part, i) => {
         const entry = part.entries[0];
         const previous = bars[bar - 1].parts[i].entries.at(-1);
         const indices = notationTieIndices(previous, entry);
         if (!indices) return;
         if (first) {
-          barlineTies.push(new StaveTie({ first_note: previous.note, ...indices }));
-          barlineTies.push(new StaveTie({ last_note: entry.note, ...indices }));
-        } else barlineTies.push(new StaveTie({
+          barlineTies.push({ tie: new StaveTie({ first_note: previous.note, ...indices }), bars: [bar - 1, bar] });
+          barlineTies.push({ tie: new StaveTie({ last_note: entry.note, ...indices }), bars: [bar - 1, bar] });
+        } else barlineTies.push({ tie: new StaveTie({
           first_note: previous.note, last_note: entry.note, ...indices,
-        }));
+        }), bars: [bar - 1, bar] });
       });
-      if (!hidden) allTies.forEach(tie => tie.setContext(context).draw());
-      if (!hidden && first && staves.length > 1) new StaveConnector(staves[0], staves.at(-1)).setType(StaveConnector.type.BRACKET).setContext(context).draw();
-      if (hidden) {
-        context.fillText('Play by memory', x + staveWidth / 2 - 44, y + 48);
-      }
+      allTies.forEach(tie => tie.setContext(context).draw());
+      if (first && staves.length > 1) new StaveConnector(staves[0], staves.at(-1)).setType(StaveConnector.type.BRACKET).setContext(context).draw();
+      context.closeGroup();
+      const message = context.openGroup('memory-message');
+      context.fillText('Play by memory', x + staveWidth / 2 - 44, y + 48);
+      context.closeGroup();
+      context.closeGroup();
+      this.memoryBars.push({ slot, content, message });
       context.fillText(String(exercise.sourceBar ?? bar + 1).padStart(2, '0'), x + 4, y - 10);
       const anchors = new Map();
       voices.forEach(voice => {
@@ -268,18 +278,30 @@ export class Notation {
         });
       });
       anchors.set(1, staves[0].getNoteEndX());
+      const visibleAnchors = [...anchors].sort(([a], [b]) => a - b);
       this.positions.push({
-        anchors: hidden ? [[0, x + 24], [1, x + staveWidth - 24]] : [...anchors].sort(([a], [b]) => a - b),
+        anchors: visibleAnchors, visibleAnchors, hiddenAnchors: [[0, x + 24], [1, x + staveWidth - 24]],
         y: y + 4, height: staffDefinitions.length * 112 - 18, staves, definitions: staffDefinitions,
       });
     }
-    barlineTies.forEach(tie => tie.setContext(context).draw());
+    barlineTies.forEach(({ tie, bars }) => {
+      const element = context.openGroup('bar-tie');
+      tie.setContext(context).draw();
+      context.closeGroup();
+      this.memoryTies.push({ element, bars });
+    });
     const svg = this.element.querySelector('svg');
+    this.svg = svg;
     this.context = context;
     this.exercise = exercise;
     this.key = key;
+    this.hasBass = hasBass;
+    this.allFeedbackEntries = this.feedbackEntries;
+    for (const entry of this.feedbackEntries) {
+      entry.heads = [...(entry.note.getSVGElement()?.querySelectorAll('.vf-notehead') ?? [])];
+    }
     if (this.onAudition) for (const entry of this.feedbackEntries) {
-      const heads = entry.note.getSVGElement()?.querySelectorAll('.vf-notehead') ?? [];
+      const heads = entry.heads;
       heads.forEach((head, index) => {
         const source = entry.sources.find(source => writtenPitch(source) === entry.pitches[index]);
         if (!source) return;
@@ -302,16 +324,44 @@ export class Notation {
       });
     }
     svg.setAttribute('role', 'img');
-    svg.setAttribute('aria-label', `${exercise.bars} bars, ${exercise.hiddenBars || 0} to play by memory, ${exercise.meter.numerator}/${exercise.meter.denominator}. Chords: ${exercise.chords.filter((chord, bar) => chord && !memoryBarHidden(exercise, bar * exercise.barTicks)).join(', ')}.${hasBass ? ' Bass guitar is written one octave higher; the bass clef 8 below indicates sounding one octave lower.' : ''}`);
     this.cursor = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
     this.cursor.setAttribute('width', '3');
     this.cursor.setAttribute('fill', '#00a88d');
     this.cursor.setAttribute('opacity', '.75');
     this.cursor.style.pointerEvents = 'none';
     svg.append(this.cursor);
-    this.update(0);
-    const drumPitches = [...new Set(exercise.target.filter(source => source.part === 'drums' && !memoryBarHidden(exercise, source.tick)).map(source => source.pitch))].sort((a, b) => a - b);
+    const drumPitches = [...new Set(exercise.target.filter(source => source.part === 'drums').map(source => source.pitch))].sort((a, b) => a - b);
     if (drumPitches.length) this.renderDrumKey(drumPitches);
+    this.updateMemory(exercise);
+    this.update(0);
+  }
+  updateMemory(exercise) {
+    if (exercise.target !== this.exercise?.target || exercise.backing !== this.exercise?.backing) {
+      throw new Error('Memory notation updates require the same source pattern.');
+    }
+    this.exercise = exercise;
+    if (!this.svg) return;
+    const scrollTop = this.element.scrollTop;
+    const hidden = bar => memoryBarHidden(exercise, bar * exercise.barTicks);
+    this.memoryBars.forEach(({ slot, content, message }, bar) => {
+      slot.replaceChildren(hidden(bar) ? message : content);
+      this.positions[bar].anchors = hidden(bar) ? this.positions[bar].hiddenAnchors : this.positions[bar].visibleAnchors;
+    });
+    this.memoryTies.forEach(({ element, bars }) => {
+      if (bars.some(hidden)) element.remove();
+      else this.svg.insertBefore(element, this.cursor);
+    });
+    this.feedbackEntries = this.allFeedbackEntries.filter(entry => !hidden(entry.bar));
+    this.svg.setAttribute('aria-label', `${exercise.bars} bars, ${exercise.hiddenBars || 0} to play by memory, ${exercise.meter.numerator}/${exercise.meter.denominator}. Chords: ${exercise.chords.filter((chord, bar) => chord && !hidden(bar)).join(', ')}.${this.hasBass ? ' Bass guitar is written one octave higher; the bass clef 8 below indicates sounding one octave lower.' : ''}`);
+    if (this.drumLegend) {
+      const pitches = new Set(exercise.target.filter(note => note.part === 'drums' && !memoryBarHidden(exercise, note.tick)).map(note => note.pitch));
+      this.drumLegend.querySelector('.drum-key-items').replaceChildren(
+        ...this.drumLegendItems.filter(item => pitches.has(Number(item.dataset.pitch))),
+      );
+      if (pitches.size) this.element.append(this.drumLegend);
+      else this.drumLegend.remove();
+    }
+    this.element.scrollTop = scrollTop;
   }
   renderDrumKey(pitches) {
     const legend = document.createElement('details');
@@ -327,6 +377,7 @@ export class Notation {
       const descriptor = drumNotation(pitch);
       const item = document.createElement('div');
       item.className = 'drum-key-item';
+      item.dataset.pitch = pitch;
       const drawing = document.createElement('div');
       const renderer = new Renderer(drawing, Renderer.Backends.SVG);
       renderer.resize(110, 110);
@@ -343,11 +394,13 @@ export class Notation {
       items.append(item);
     }
     legend.append(summary, explanation, items);
+    this.drumLegendItems = [...items.children];
     this.element.append(legend);
+    this.drumLegend = legend;
   }
   clearFeedback() {
-    for (const entry of this.feedbackEntries ?? []) {
-      for (const head of entry.note.getSVGElement()?.querySelectorAll('.vf-notehead') ?? []) {
+    for (const entry of this.allFeedbackEntries ?? []) {
+      for (const head of entry.heads ?? []) {
         head.removeAttribute('data-timing');
         head.style.removeProperty('fill');
         head.style.removeProperty('stroke');
@@ -365,7 +418,7 @@ export class Notation {
       for (const entry of entries) {
         const source = entry.sources.find(source => source.pitch === pitch);
         const index = entry.pitches.indexOf(writtenPitch(source));
-        const head = entry.note.getSVGElement()?.querySelectorAll('.vf-notehead')[index];
+        const head = entry.heads?.[index];
         if (head) {
           const color = credit === .5 ? '#2479c9' : '#008d42';
           head.setAttribute('data-timing', credit === .5 ? 'close' : 'perfect');

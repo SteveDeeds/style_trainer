@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { createDemo, parseMidi } from '../src/midi.js';
-import { buildExercise, buildStylePreview, diatonicChord, groupNotes, inferChord, initialHarmony, inputFeedback, LAYERS, LoopScore, medianTimingOffset, practiceExercise, Progression, randomHarmony, styleTracks, targetGroupAt, trackIdOf } from '../src/training.js';
+import { buildExercise, buildStylePreview, diatonicChord, groupNotes, inferChord, initialHarmony, inputFeedback, LAYERS, LoopScore, medianTimingOffset, partOf, practiceExercise, practiceLayers, Progression, randomHarmony, styleTracks, targetGroupAt, trackIdOf } from '../src/training.js';
 import { Transport } from '../src/transport.js';
 import { MidiController, preferredMidiPort } from '../src/controller.js';
 import { AudioEngine, monitorNote } from '../src/audio.js';
@@ -798,8 +798,9 @@ test('program and bank changes in a different SMF track apply by channel and tim
   const chunk = data => [...Buffer.from('MTrk'), 0, 0, 0, data.length, ...data];
   const style = parseMidi(Uint8Array.from([...header, ...chunk(control), ...chunk(notes)]).buffer);
   assert.equal(style.notes[0].program, 33);
-  const exercise = buildExercise(style, { focus: 'bass', bars: 1 });
-  assert.deepEqual(exercise.target.map(n => [n.tick, n.duration]), [[0, 120], [480, 120], [960, 120], [1440, 120]]);
+  const exercise = buildExercise(style, { focus: 'bass', bars: 1, level: 4 });
+  assert.deepEqual(exercise.target.map(n => [n.tick, n.duration]),
+    Array.from({ length: 16 }, (_, index) => [index * 120, 120]));
 });
 test('parser reads Yamaha section markers and rejects malformed trailing CASM', () => {
   const raw = new Uint8Array(midi([
@@ -873,21 +874,20 @@ test('Yamaha kick and snare variants retain assigned pitches, kits and velocitie
   }
 });
 
-test('drum layers do not remove complete patterns or invent notes to meet quotas', () => {
+test('single-instrument drum patterns reserve source hits so every level grows', () => {
   const style = createDemo();
   style.notes = [0, 240, 480, 720].map(tick => ({
     tick, pitch: 36, duration: 55, channel: 9, track: 9, program: 0, bank: 0, velocity: 90,
   }));
-  for (let level = 1; level <= 4; level++) {
-    const exercise = buildExercise(style, { trackId: '9:9', bars: 1, level });
-    assert.equal(exercise.target.length, 4);
-    assert.deepEqual(exercise.target.map(note => note.tick), [0, 240, 480, 720]);
+  for (const pitch of [36, 49]) {
+    style.notes.forEach(note => { note.pitch = pitch; });
+    for (let level = 1; level <= 4; level++) {
+      const exercise = buildExercise(style, { trackId: '9:9', bars: 1, level });
+      const selected = [0, 480, 240, 720].slice(0, level);
+      assert.deepEqual(exercise.target.map(({ part, isTarget, ...note }) => note),
+        style.notes.filter(note => selected.includes(note.tick)));
+    }
   }
-  style.notes.forEach(note => { note.pitch = 49; });
-  for (let level = 1; level <= 3; level++) {
-    assert.equal(buildExercise(style, { trackId: '9:9', bars: 1, level }).target.length, 0);
-  }
-  assert.equal(buildExercise(style, { trackId: '9:9', bars: 1, level: 4 }).target.length, 4);
 });
 
 test('compound-meter drum hats follow dotted-quarter pulses, with tolerant humanized beats', () => {
@@ -899,9 +899,10 @@ test('compound-meter drum hats follow dotted-quarter pulses, with tolerant human
       channel: 9, track: 9, program: 0, bank: 0, velocity: 90,
     }));
     const third = buildExercise(style, { trackId: '9:9', bars: 1, level: 3 });
-    assert.deepEqual(third.target.map(note => note.tick),
-      style.notes.filter((_, index) => index % 3 === 0).map(note => note.tick));
-    assert.equal(buildExercise(style, { focus: 'full', bars: 1, level: 3 }).target.length, numerator / 3);
+    const pulseNotes = style.notes.filter((_, index) => index % 3 === 0);
+    assert.ok(pulseNotes.every(note => third.target.some(target => target.tick === note.tick)));
+    assert.equal(third.target.length, Math.max(3, numerator / 3));
+    assert.equal(buildExercise(style, { focus: 'full', bars: 1, level: 3 }).target.length, Math.max(3, numerator / 3));
     assert.equal(buildExercise(style, { trackId: '9:9', bars: 1, level: 4 }).target.length, numerator);
   }
 });
@@ -926,7 +927,9 @@ test('bass and chords have cumulative four-layer filters and preserve all source
       tick: 0, pitch, duration: 1920, velocity: 60, channel: 3, track: 3, program: 0, bank: 0,
     }));
     style.notes = [...source, ...harmony];
-    const expected = [[0, 4], [0, 1, 4, 7], [0, 1, 2, 4, 6, 7], [0, 1, 2, 3, 4, 5, 6, 7]];
+    const expected = focus === 'bass' ?
+      [[0], [0, 4], [0, 2, 4, 6], [0, 1, 2, 3, 4, 5, 6, 7]] :
+      [[0, 2], [0, 2, 4], [0, 2, 4, 6], [0, 1, 2, 3, 4, 5, 6, 7]];
     for (let level = 1; level <= 4; level++) {
       const exercise = buildExercise(style, { trackId: `${source[0].track}:${source[0].channel}`, level, bars: 1 });
       assert.deepEqual(exercise.target.map(({ part, isTarget, ...note }) => note),
@@ -945,21 +948,25 @@ test('root filtering follows intra-bar chord changes including inversions and he
     note(1920, 41, 100, 1), note(2400, 43, 100, 1),
   ];
   const bass = buildExercise(style, { trackId: '1:1', level: 1, bars: 2 });
-  assert.deepEqual(bass.target.map(n => [n.tick, n.pitch]), [[0, 36], [960, 41], [1920, 41]]);
+  assert.deepEqual(bass.target.map(n => [n.tick, n.pitch]), [[0, 36], [1920, 41]]);
+  const second = buildExercise(style, { trackId: '1:1', level: 2, bars: 2 });
+  assert.deepEqual(second.target.map(n => [n.tick, n.pitch]), [[0, 36], [480, 40], [1920, 41], [2400, 43]]);
+  const third = buildExercise(style, { trackId: '1:1', level: 3, bars: 2 });
+  assert.ok(third.target.some(note => note.tick === 960 && note.pitch === 41));
   assert.deepEqual(bass.chords, ['C', 'F']);
 });
-test('beat classification allows humanization without moving notes and follows the meter beat unit', () => {
-  for (const denominator of [4, 8]) {
+test('beat classification allows humanization without moving notes and follows simple and compound pulses', () => {
+  for (const [numerator, denominator, pulse] of [[4, 4, 480], [6, 8, 720]]) {
     const style = createDemo();
-    style.meters = [{ tick: 0, numerator: denominator === 4 ? 4 : 6, denominator }];
-    const beat = 480 * 4 / denominator;
-    const positions = [0, beat + beat * .05, beat * 2 + beat * .07, beat * 2.5];
+    style.meters = [{ tick: 0, numerator, denominator }];
+    const positions = [0, pulse + pulse * .05, pulse * 1.5, pulse * 1.75];
     const source = positions.map(tick => ({
       tick, pitch: 36, duration: 40, channel: 1, track: 1, program: 33, bank: 0, velocity: 80,
     }));
     style.notes = source;
-    assert.deepEqual(buildExercise(style, { focus: 'bass', bars: 1 }).target.map(n => n.tick), positions.slice(0, 2));
-    assert.deepEqual(buildExercise(style, { focus: 'bass', level: 2, bars: 1 }).target.map(n => n.tick), positions.slice(0, 3));
+    assert.deepEqual(buildExercise(style, { focus: 'bass', bars: 1 }).target.map(n => n.tick), positions.slice(0, 1));
+    assert.deepEqual(buildExercise(style, { focus: 'bass', level: 2, bars: 1 }).target.map(n => n.tick), positions.slice(0, 2));
+    assert.deepEqual(buildExercise(style, { focus: 'bass', level: 3, bars: 1 }).target.map(n => n.tick), positions.slice(0, 3));
     assert.deepEqual(buildExercise(style, { focus: 'bass', level: 4, bars: 1 }).target.map(n => n.tick), positions);
   }
 });
@@ -969,8 +976,265 @@ test('sparse bass uses its on-beat root without treating off-beat approach notes
     tick, pitch, duration: 60, channel: 1, track: 1, program: 33, bank: 0, velocity: 80,
   }));
   assert.deepEqual(buildExercise(style, { focus: 'bass', bars: 1 }).target.map(n => n.tick), [480]);
-  assert.deepEqual(buildExercise(style, { focus: 'bass', level: 2, bars: 1 }).target.map(n => n.tick), [480, 720]);
+  assert.deepEqual(buildExercise(style, { focus: 'bass', level: 2, bars: 1 }).target.map(n => n.tick), [480, 960]);
   assert.deepEqual(buildExercise(style, { focus: 'bass', level: 3, bars: 1 }).target.map(n => n.tick), [480, 720, 960]);
+});
+test('piano levels add early chord shapes, then on-beat attacks, then the full eighth-note pattern', () => {
+  const style = createDemo();
+  const chords = [[48, 60, 64, 67], [43, 55, 59, 62], [45, 57, 60, 64], [41, 53, 57, 60]];
+  style.notes = chords.flatMap((pitches, bar) => Array.from({ length: 8 }, (_, attack) =>
+    pitches.map(pitch => ({
+      tick: bar * 1920 + attack * 240, pitch, duration: 80, velocity: 75,
+      track: 2, channel: 2, program: 0, bank: 0,
+    }))).flat());
+  const levels = [1, 2, 3, 4].map(level => buildExercise(style, { trackId: '2:2', bars: 4, level }));
+  assert.deepEqual(levels.map(exercise => exercise.target.length), [8, 32, 64, 128]);
+  assert.deepEqual(levels[0].target.map(note => [note.tick, note.pitch]),
+    chords.flatMap((pitches, bar) => [0, 480].map(offset => [bar * 1920 + offset, pitches[1]])));
+  assert.ok(levels[1].target.every(note => [0, 480].includes(note.tick % 1920)));
+  assert.ok(levels[2].target.every(note => note.tick % 480 === 0));
+  for (let index = 0; index < levels.length; index++) {
+    const sourceNotes = levels[index].target.map(({ part, isTarget, ...note }) => note);
+    assert.deepEqual(sourceNotes, style.notes.filter(source =>
+      sourceNotes.some(note => note.tick === source.tick && note.pitch === source.pitch)));
+    if (index) assert.ok(levels[index - 1].target.every(note =>
+      levels[index].target.some(next => next.tick === note.tick && next.pitch === note.pitch)));
+  }
+  assert.deepEqual(levels[3].target.map(({ part, isTarget, ...note }) => note),
+    [...style.notes].sort((a, b) => a.tick - b.tick || a.pitch - b.pitch));
+});
+
+test('changing piano chord sizes complete early shapes before later beats or offbeats', () => {
+  const style = createDemo();
+  const chords = [[60, 64, 67], [53, 57, 57], [55, 59, 62], [50, 53, 57]];
+  style.notes = chords.flatMap((pitches, bar) => Array.from({ length: 8 }, (_, attack) =>
+    pitches.map((pitch, voice) => ({
+      tick: bar * 1920 + attack * 240, pitch, duration: 80 + voice, velocity: 70 + voice,
+      track: 2, channel: 2, program: 0, bank: 0,
+    }))).flat());
+  const source = structuredClone(style.notes);
+  const levels = [1, 2, 3, 4].map(level => buildExercise(style, { trackId: '2:2', bars: 4, level }));
+  assert.deepEqual(levels[0].target.map(note => [note.tick, note.pitch]),
+    chords.flatMap((pitches, bar) => [0, 480].map(offset => [bar * 1920 + offset, pitches[0]])));
+  for (const [index, offsets] of [[1, [0, 480]], [2, [0, 480, 960, 1440]]]) {
+    assert.deepEqual(levels[index].target.map(({ part, isTarget, ...note }) => note),
+      source.filter(note => offsets.includes(note.tick % 1920)).sort((a, b) => a.tick - b.tick || a.pitch - b.pitch));
+    for (const group of levels[index].groups) {
+      assert.deepEqual(group.pitches, [...new Set(chords[Math.floor(group.tick / 1920)])]);
+    }
+  }
+  assert.deepEqual(levels.map(exercise => exercise.target.length), [8, 24, 48, 96]);
+  assert.deepEqual(style.notes, source);
+});
+
+test('on-beat-only piano reserves a complete later chord attack instead of isolated chord tones', () => {
+  const style = createDemo();
+  style.notes = Array.from({ length: 16 }, (_, beat) => [60, 64, 67].map(pitch => ({
+    tick: beat * 480, pitch, duration: 80, velocity: 75,
+    track: 2, channel: 2, program: 0, bank: 0,
+  }))).flat();
+  const levels = [1, 2, 3, 4].map(level => buildExercise(style, { trackId: '2:2', bars: 4, level }));
+  assert.deepEqual(levels.map(exercise => exercise.target.length), [8, 24, 36, 48]);
+  for (const [index, beats] of [[1, 2], [2, 3], [3, 4]]) {
+    for (let bar = 0; bar < 4; bar++) {
+      assert.deepEqual(levels[index].groups.filter(group => Math.floor(group.tick / 1920) === bar)
+        .map(group => [group.tick % 1920, group.pitches]),
+      Array.from({ length: beats }, (_, beat) => [beat * 480, [60, 64, 67]]));
+    }
+  }
+});
+
+test('piano with only early attacks grows consistent voicings while retaining Level 1 voices', () => {
+  const style = createDemo();
+  style.notes = Array.from({ length: 4 }, (_, bar) => [0, 480].flatMap(offset =>
+    [60, 64, 67].map(pitch => ({
+      tick: bar * 1920 + offset, pitch, duration: 80, velocity: 75,
+      track: 2, channel: 2, program: 0, bank: 0,
+    })))).flat();
+  const levels = [1, 2, 3, 4].map(level => buildExercise(style, { trackId: '2:2', bars: 4, level }));
+  assert.deepEqual(levels.map(exercise => exercise.target.length), [8, 16, 20, 24]);
+  const shapes = [
+    [[60], [60]], [[60, 64], [60, 64]], [[60, 64, 67], [60, 64]], [[60, 64, 67], [60, 64, 67]],
+  ];
+  for (let index = 0; index < 4; index++) {
+    for (let bar = 0; bar < 4; bar++) {
+      assert.deepEqual(levels[index].groups.filter(group => Math.floor(group.tick / 1920) === bar)
+        .map(group => group.pitches), shapes[index]);
+    }
+    if (index) assert.ok(levels[index - 1].target.every(note =>
+      levels[index].target.some(next => next.tick === note.tick && next.pitch === note.pitch)));
+  }
+});
+
+test('fallback levels spread early on-beat targets across every bar, including repeated sections', () => {
+  for (const repeated of [false, true]) for (const pitch of [42, 49]) {
+    const style = createDemo();
+    style.sections = [{ name: 'Main A', start: 0, end: repeated ? 1920 : 7680 }];
+    style.notes = Array.from({ length: repeated ? 8 : 32 }, (_, index) => ({
+      tick: index * 240, pitch, duration: 80, velocity: 75,
+      channel: 9, track: 9, program: 0, bank: 0,
+    }));
+    if (!repeated) style.notes = style.notes.reverse();
+    const levels = [1, 2, 3, 4].map(level => buildExercise(style, { trackId: '9:9', bars: 4, level }));
+    for (const [index, offsets] of [[0, [0]], [1, [0, 480]]]) {
+      assert.deepEqual(levels[index].target.map(note => note.tick),
+        Array.from({ length: 4 }, (_, bar) => offsets.map(offset => bar * 1920 + offset)).flat());
+    }
+    assert.deepEqual(levels.map(exercise => exercise.target.length), [4, 8, pitch === 42 ? 16 : 12, 32]);
+    for (let index = 1; index < 4; index++) {
+      assert.ok(levels[index - 1].target.every(note =>
+        levels[index].target.some(next => next.tick === note.tick && next.pitch === note.pitch)));
+    }
+  }
+});
+
+test('early drum levels teach the recurring groove before alternating kicks and one-bar accents', () => {
+  const style = createDemo();
+  style.notes = Array.from({ length: 4 }, (_, bar) => [0, 960, bar % 2 ? 1680 : 1440].map(offset => ({
+    tick: bar * 1920 + offset, pitch: 36, duration: 80, velocity: 75,
+    track: 9, channel: 9, program: 0, bank: 0,
+  }))).flat();
+  style.notes.push({ ...style.notes[0], pitch: 42 });
+  const levels = [1, 2, 3, 4].map(level => buildExercise(style, { trackId: '9:9', bars: 4, level }));
+  assert.deepEqual(levels[0].target.map(note => [note.tick, note.pitch]),
+    Array.from({ length: 4 }, (_, bar) => [bar * 1920, 36]));
+  for (let bar = 0; bar < 4; bar++) {
+    assert.deepEqual(levels[1].target.filter(note => Math.floor(note.tick / 1920) === bar)
+      .map(note => [note.tick % 1920, note.pitch]), [[0, 36], [960, 36]]);
+  }
+  for (let index = 1; index < 4; index++) {
+    assert.ok(levels[index].target.length > levels[index - 1].target.length);
+    assert.ok(levels[index - 1].target.every(note =>
+      levels[index].target.some(next => next.tick === note.tick && next.pitch === note.pitch)));
+  }
+  assert.deepEqual(levels[3].target.map(({ part, isTarget, ...note }) => note),
+    [...style.notes].sort((a, b) => a.tick - b.tick || a.pitch - b.pitch));
+});
+
+test('identical source bars reserve complete recurring gestures so all four levels remain uniform', () => {
+  const style = createDemo();
+  style.notes = Array.from({ length: 16 }, (_, index) => ({
+    tick: index * 480, pitch: 36, duration: 80, velocity: 75,
+    track: 9, channel: 9, program: 0, bank: 0,
+  }));
+  for (const level of [1, 2, 3, 4]) {
+    const exercise = buildExercise(style, { trackId: '9:9', bars: 4, level });
+    for (let bar = 0; bar < 4; bar++) {
+      assert.deepEqual(exercise.target.filter(note => Math.floor(note.tick / 1920) === bar)
+        .map(note => note.tick % 1920), Array.from({ length: level }, (_, index) => index * 480));
+    }
+  }
+});
+
+test('recurring roles tolerate humanized timing and changing bass roots without rewriting source notes', () => {
+  for (const bass of [false, true]) {
+    const style = createDemo();
+    style.notes = [36, 41, 43, 45].flatMap((root, bar) => {
+      const offsets = bass ? [0, 480, 960, bar % 2 ? 1680 : 1440] : [0, 960, bar % 2 ? 1680 : 1440];
+      return offsets.map(offset => ({
+        tick: bar * 1920 + offset + bar * 5, pitch: bass ? root : bar % 2 ? 33 : 36,
+        duration: 80, velocity: 70 + bar, track: bass ? 1 : 9, channel: bass ? 1 : 9,
+        program: bass ? 33 : 0, bank: 0,
+      }));
+    });
+    const source = structuredClone(style.notes);
+    const exercise = buildExercise(style, { trackId: bass ? '1:1' : '9:9', bars: 4, level: 2 });
+    for (let bar = 0; bar < 4; bar++) {
+      const offsets = bass ? [0, 480, 960] : [0, 960];
+      assert.deepEqual(exercise.target.filter(note => Math.floor(note.tick / 1920) === bar)
+        .map(note => note.tick % 1920 - bar * 5), offsets);
+    }
+    assert.deepEqual(exercise.target.map(({ part, isTarget, ...note }) => note),
+      source.filter(note => exercise.target.some(target => target.tick === note.tick && target.pitch === note.pitch)));
+    assert.deepEqual(style.notes, source);
+  }
+});
+
+test('bars without the preferred instrument get targets instead of waiting for a dense first bar', () => {
+  const style = createDemo();
+  style.notes = Array.from({ length: 32 }, (_, index) => ({
+    tick: index * 240, pitch: index < 8 ? 36 : 49, duration: 80, velocity: 75,
+    channel: 9, track: 9, program: 0, bank: 0,
+  }));
+  for (const level of [1, 2, 3]) {
+    const exercise = buildExercise(style, { trackId: '9:9', bars: 4, level });
+    for (let bar = 0; bar < 4; bar++) {
+      assert.ok(exercise.target.filter(note => Math.floor(note.tick / 1920) === bar).length >= level);
+    }
+  }
+});
+
+test('four levels grow by playable pitch/onset, with repeats only after a sparse pattern is exhausted', () => {
+  for (const focus of ['drums', 'bass', 'chords', 'full']) for (let count = 0; count <= 6; count++) {
+    const style = createDemo();
+    style.notes = Array.from({ length: count }, (_, index) => ({
+      tick: index * 240, pitch: focus === 'drums' ? 36 : 60, duration: 80, velocity: 75,
+      track: focus === 'drums' ? 9 : 2, channel: focus === 'drums' ? 9 : 2,
+      program: focus === 'bass' ? 33 : 0, bank: 0,
+    }));
+    if (count) style.notes.push({ ...style.notes[0], velocity: 50 });
+    const levels = [1, 2, 3, 4].map(level => buildExercise(style, { focus, bars: 1, level }));
+    const keys = levels.map(exercise => new Set(exercise.target.map(note => `${note.tick}:${note.pitch}`)));
+    assert.equal(keys[3].size, count);
+    assert.equal(levels[3].target.length, style.notes.length);
+    for (let index = 0; index < 4; index++) {
+      if (count < 4) assert.equal(keys[index].size, Math.min(index + 1, count));
+      if (index) {
+        assert.ok([...keys[index - 1]].every(key => keys[index].has(key)));
+        if (count >= 4) assert.ok(keys[index].size > keys[index - 1].size, `${focus}, ${count}, level ${index + 1}`);
+      }
+    }
+  }
+  const style = createDemo();
+  style.sections = [{ name: 'Main A', start: 0, end: 1920 }];
+  style.notes = [{ tick: 0, pitch: 60, duration: 80, track: 2, channel: 2, program: 0, bank: 0, velocity: 75 }];
+  assert.deepEqual([1, 2, 3, 4].map(level =>
+    buildExercise(style, { trackId: '2:2', bars: 4, level }).target.length), [1, 2, 3, 4]);
+});
+
+test('Yamaha pad and phrase roles use voice and melodic priorities instead of chord-root filtering', () => {
+  const style = createDemo();
+  style.sourceType = 'style';
+  style.notes = [0, 1920].flatMap(tick => [60, 64, 67, 71].map(pitch => ({
+    tick, pitch, duration: 1920, velocity: 75, track: 13, channel: 13, program: 88, bank: 0,
+  })));
+  const pad = styleTracks(style)[0];
+  assert.match(practiceLayers(pad)[3], /pad/);
+  const padLevels = [1, 2, 3, 4].map(level => buildExercise(style, { trackId: pad.id, bars: 2, level }));
+  assert.deepEqual(padLevels.map(exercise => exercise.target.length), [2, 4, 6, 8]);
+  assert.ok(padLevels.every(exercise => exercise.target.every(note => note.duration === 1920)));
+  assert.deepEqual(padLevels[0].target.map(note => note.pitch), [60, 60]);
+
+  style.notes = [60, 62, 64, 65, 67, 69, 71, 72].map((pitch, index) => ({
+    tick: index * 240, pitch, duration: 80, velocity: index === 3 ? 100 : 75,
+    track: 14, channel: 14, program: 80, bank: 0,
+  }));
+  const phrase = styleTracks(style)[0];
+  assert.match(practiceLayers(phrase)[3], /phrase/);
+  assert.deepEqual([1, 2, 3, 4].map(level =>
+    buildExercise(style, { trackId: phrase.id, bars: 1, level }).target.map(note => note.tick)),
+  [[0, 960], [0, 480, 960, 1440], [0, 480, 720, 960, 1440], [0, 240, 480, 720, 960, 1200, 1440, 1680]]);
+});
+
+test('chord preparation follows meter pulses and missing early beats use existing attacks without moving them', () => {
+  for (const [numerator, denominator, ticks] of [[4, 4, [12, 492]], [3, 4, [12, 492]], [6, 8, [12]]]) {
+    const style = createDemo();
+    style.meters = [{ tick: 0, numerator, denominator }];
+    const pulse = denominator === 8 ? 720 : 480;
+    const pulses = denominator === 8 ? numerator / 3 : numerator;
+    style.notes = Array.from({ length: pulses }, (_, index) => [60, 64, 67, 71].map(pitch => ({
+      tick: index * pulse + 12, pitch, duration: 80, velocity: 75,
+      channel: 2, track: 2, program: 0, bank: 0,
+    }))).flat();
+    assert.deepEqual(buildExercise(style, { trackId: '2:2', bars: 1 }).target.map(note => note.tick), ticks);
+  }
+  for (const tick of [240, 1200]) {
+    const style = createDemo();
+    style.notes = [60, 64, 67, 71].map(pitch => ({
+      tick, pitch, duration: 80, velocity: 75, channel: 2, track: 2, program: 0, bank: 0,
+    }));
+    assert.deepEqual(buildExercise(style, { trackId: '2:2', bars: 1 }).target.map(note => [note.tick, note.pitch]), [[tick, 60]]);
+  }
 });
 test('exercise length is exactly 1–8 bars and short sections repeat with clipped tails', () => {
   const style = createDemo();
@@ -1500,9 +1764,8 @@ test('mastery evaluates milestones for multiple styles, speed, and secret awards
   assert.ok(mastery.trophies['five-styles-mastered']);
 });
 
-test('four-level density guarantees bar minimums (L1 >= 1, L2 >= 2, L3 >= 3, L4 all) and strict nesting', () => {
+test('multi-instrument exercises retain source notes and strictly grow across four levels', () => {
   const style = createDemo();
-  // 2 bars of multi-instrument backing with varying density
   const noteKey = n => `${n.tick}:${n.track}:${n.channel}:${n.pitch}`;
   for (const focus of ['drums', 'bass', 'chords', 'full']) {
     const l1 = buildExercise(style, { focus, level: 1, bars: 2 });
@@ -1515,27 +1778,12 @@ test('four-level density guarantees bar minimums (L1 >= 1, L2 >= 2, L3 >= 3, L4 
     const set3 = new Set(l3.target.map(noteKey));
     const set4 = new Set(l4.target.map(noteKey));
 
-    // Strict nesting: L1 <= L2 <= L3 <= L4
     for (const key of set1) assert.ok(set2.has(key), `${focus}: L1 note missing in L2`);
     for (const key of set2) assert.ok(set3.has(key), `${focus}: L2 note missing in L3`);
     for (const key of set3) assert.ok(set4.has(key), `${focus}: L3 note missing in L4`);
 
-    // Per-bar density minimums
-    for (let bar = 0; bar < 2; bar++) {
-      const s = bar * l4.barTicks;
-      const e = s + l4.barTicks;
-      const count4 = l4.target.filter(n => n.tick >= s && n.tick < e).length;
-      const count3 = l3.target.filter(n => n.tick >= s && n.tick < e).length;
-      const count2 = l2.target.filter(n => n.tick >= s && n.tick < e).length;
-      const count1 = l1.target.filter(n => n.tick >= s && n.tick < e).length;
-
-      if (count4 >= 1) assert.ok(count1 >= 1, `${focus} bar ${bar}: L1 should have at least 1 note`);
-      if (count4 >= 2) assert.ok(count2 >= 2, `${focus} bar ${bar}: L2 should have at least 2 notes`);
-      if (count4 >= 3) assert.ok(count3 >= 3, `${focus} bar ${bar}: L3 should have at least 3 notes`);
-      assert.equal(count4, l4.target.filter(n => n.tick >= s && n.tick < e).length);
-    }
-
-    // Strict progression when total source notes can support it
+    assert.deepEqual([...set4].sort(), style.notes.filter(note =>
+      note.tick < l4.durationTicks && (focus === 'full' || partOf(note) === focus)).map(noteKey).sort());
     if (l4.target.length >= 4) {
       assert.ok(l2.target.length > l1.target.length, `${focus}: L2 should have strictly more notes than L1`);
       assert.ok(l3.target.length > l2.target.length, `${focus}: L3 should have strictly more notes than L2`);

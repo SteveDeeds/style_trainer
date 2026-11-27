@@ -1,6 +1,6 @@
 import './style.css';
 import { createDemo, parseMidi } from './midi.js';
-import { buildExercise, buildStylePreview, inferChord, initialHarmony, LAYERS, masteryFanfarePitches, memoryBarHidden, medianTimingOffset, partOf, pitchName, practiceExercise, Progression, QUALIFYING_SCORE, randomHarmony, STYLE_PARTS, stylePartOf, styleTracks, targetGroupAt, TIMING_TOLERANCE_MS, trackIdOf } from './training.js';
+import { buildExercise, buildStylePreview, inferChord, initialHarmony, LAYERS, masteryFanfarePitches, memoryBarHidden, medianTimingOffset, partOf, pitchName, practiceExercise, practiceLayers, Progression, QUALIFYING_SCORE, randomHarmony, STYLE_PARTS, stylePartOf, styleTracks, targetGroupAt, TIMING_TOLERANCE_MS, trackIdOf } from './training.js';
 import { AudioEngine, monitorNote, SFX_TYPES } from './audio.js';
 import { MidiController } from './controller.js';
 import { Notation } from './notation.js';
@@ -154,7 +154,7 @@ document.querySelector('#app').innerHTML = `
     <label>Progression key <select id="harmony-key" aria-label="Chord progression key">${['Cb', 'Gb', 'Db', 'Ab', 'Eb', 'Bb', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#', 'Abm', 'Ebm', 'Bbm', 'Fm', 'Cm', 'Gm', 'Dm', 'Am', 'Em', 'Bm', 'F#m', 'C#m', 'G#m', 'D#m', 'A#m'].map(key => `<option value="${key}">${key.endsWith('m') ? key.slice(0, -1) + ' minor' : key + ' major'}</option>`).join('')}</select></label>
     <p id="harmony-summary">Original harmony</p>
     <div class="drawer-actions"><button id="randomize-chords" class="small-button">Randomize chords</button><button id="restore-chords" class="small-button" disabled>Restore harmony</button></div>
-    <p>Roots on scale degrees 1–6: 50% triads, 40% sevenths, 5% ninths, 5% sus4. Ninths and sus4 use a seventh instead if they would leave the key. One chord per bar. Changing harmony resets the qualifying-loop count, not unlocked levels. Full-pattern randomized exercises qualify for speed and level advancement.</p>
+    <p>Roots on scale degrees 1–6: 50% triads, 40% sevenths, 5% ninths, 5% sus4. Ninths and sus4 use a seventh instead if they would leave the key. One chord per bar. Changing harmony shows every bar and resets memory practice and the qualifying-loop count, not unlocked levels or mastery. Learn the new pattern before playing it by memory. Full-pattern randomized exercises qualify for speed and level advancement.</p>
   </section>
   <footer class="transport-shell"><div class="transport-inner"><span id="transport-caption" class="transport-caption">Start with a little listening.</span><nav class="transport" aria-label="Transport and practice modes"><button id="play" class="mode-button play-button" aria-pressed="false">${icon('play')}<span>PLAY<small>Listen</small></span></button><button id="step" class="mode-button" aria-pressed="false">${icon('step')}<span>STEP<small>Wait for notes</small></span></button><button id="record" class="mode-button record-button" aria-pressed="false">${icon('record')}<span>RECORD<small>Test yourself</small></span></button><button id="stop" class="mode-button stop-button" aria-pressed="true">${icon('stop')}<span>STOP<small>Reset</small></span></button><button id="loop" class="loop-button" aria-pressed="true">${icon('loop')}<span>LOOP: ON</span></button></nav><label class="volume-label">Volume <input id="volume" type="range" min="0" max="100" value="65" aria-label="Volume"></label></div></footer>
   <dialog id="mastery-dialog" class="setup-drawer mastery-showcase" aria-labelledby="mastery-dialog-title">
@@ -203,9 +203,9 @@ document.querySelector('#app').innerHTML = `
     <p><b>Mastery</b> opens a wide showcase with separate Style Mastery and Trophy Case tabs. Expand a style to see section badges and every playable instrument. Master all playable parts in each group for its Rhythm, Bass, Chord, Pad or Phrase badge; master every playable section/instrument combination for the Style Hero reward. Absent groups show N/A. Silent combinations do not count, and returning to a track resumes its saved density. Older aggregate scores remain labeled as legacy history rather than being assigned to an instrument.</p>
     <p><b>Style difficulty</b> describes recurring note attacks at full source density: Easy is eighth notes or slower, Medium is sixteenths, and Hard is thirty-seconds or faster. Shorter MIDI note durations do not make a pattern harder. Occasional harder attacks are labeled as fills. Choose your style shows sections, part groups and tracks with original tempo and coordination details. Silent tracks are hidden from the practice selector.</p>
     <p><b>Browsing styles</b> opens a large workspace overlay with search, sorting, and folder, tempo-band, meter and difficulty filter buttons. No buttons selected means all; multiple buttons in a group match either choice. Ratings describe recurring Main-section grooves, grouping small performance offsets and recognizing triplets. Harder fills are separate. Analysis is cached locally and refreshed when source bytes or rating rules change. Broken sources are excluded, with errors listed separately; original files are untouched.</p>
-    <p><b>Range</b> lets you drill any individual bar. At full-pattern settings and the original base BPM, <b>Speed</b> advances through 50% → 75% → 100% after three loops each scoring ${QUALIFYING_SCORE}% or higher, not necessarily in a row. Recording continues: "pick it up" or "come on" signals a tempo increase at a loop boundary. An average below 60% over the last three loops slows one step (125% → 100% → 75% → 50%) with a "drop" or "lay back" sample, keeping your density level. At 100%, three qualifying loops pass the density level without a tempo-change cue. Mastering level 4 saves its checkmark, plays an in-key trumpet-style fanfare (unless SFX is None), and moves to 125% bonus speed without stopping. You can also select 125% at any level without unlocking it; speed never automatically exceeds 125%. Changing tempo or density starts a fresh qualifying-loop count. Single-bar drills, 25%/90% speeds and a lowered base BPM remain practice-only. Loop off still finishes one pass and stops.</p>
+    <p><b>Range</b> lets you drill any individual bar. At full-pattern settings and the original base BPM, <b>Speed</b> advances through 50% → 75% → 100% after three loops each scoring ${QUALIFYING_SCORE}% or higher, not necessarily in a row. Recording continues: "pick it up" or "come on" signals a tempo increase at the next bar's downbeat. An average below 60% over the last three loops slows one step (125% → 100% → 75% → 50%) with a "drop" or "lay back" sample, keeping your density level. At 100%, three qualifying loops pass the density level without a tempo-change cue. Mastering level 4 saves its checkmark, plays an in-key trumpet-style fanfare (unless SFX is None), and starts the memory challenge without stopping. You can also select 125% at any level without unlocking it; speed never automatically exceeds 125%. Changing tempo or density starts a fresh qualifying-loop count. Single-bar drills, 25%/90% speeds and a lowered base BPM remain practice-only. Loop off still finishes one pass and stops.</p>
     <p>The score emphasizes <b>note attacks</b>: short release rests can become a longer note, with a staccato dot for clearly short articulation. Meaningful rests remain. Ties are reserved for beat/bar boundaries; no automatic tenuto or legato is inferred. Audio and scoring retain source timing.</p>
-    <p><b>style</b> opens the local library, import and demo controls. <b>Devices & Audio</b> contains MIDI ports, SoundFont loading, Preview synth, click sound and diagnostics. Its speaker and keyboard icons are neutral before setup, orange with a spinning circle while loading or connecting, and green when ready; red slashed icons mean an operation failed. Hover for status details. <b>Chord progression</b> offers key selection, randomization and restore. Enable <b>On-screen keys</b> for playable pads; MIDI works with them hidden. Click a level indicator while stopped to skip ahead for the same credit. Three full-pattern recorded loops at ${QUALIFYING_SCORE}% or higher at normal tempo on level 4 master that section/instrument without playing the easier levels. Selection alone does not award credit. Then <b>Play by memory</b> hides the last bar first. Each single ${QUALIFYING_SCORE}%+ loop hides another bar; below ${QUALIFYING_SCORE}% restores one. Pass an entirely hidden pattern to start 125% bonus speed, still by memory. Only target hints disappear; held input, played-note feedback and scoring remain. Confirmed density and memory changes start a fresh loop immediately after scoring, without repeating the passed level or adding a count-in.</p>
+    <p><b>style</b> opens the local library, import and demo controls. <b>Devices & Audio</b> contains MIDI ports, SoundFont loading, Preview synth, click sound and diagnostics. Its speaker and keyboard icons are neutral before setup, orange with a spinning circle while loading or connecting, and green when ready; red slashed icons mean an operation failed. Hover for status details. <b>Chord progression</b> offers key selection, randomization and restore. Enable <b>On-screen keys</b> for playable pads; MIDI works with them hidden. Click a level indicator while stopped to skip ahead for the same credit. Three full-pattern recorded loops at ${QUALIFYING_SCORE}% or higher at normal tempo on level 4 master that section/instrument without playing the easier levels. Selection alone does not award credit. Then <b>Play by memory</b> hides the last bar first. Each single ${QUALIFYING_SCORE}%+ loop hides another bar; below ${QUALIFYING_SCORE}% restores one. Pass an entirely hidden pattern to start 125% bonus speed, still by memory. Only target hints disappear; held input, played-note feedback and scoring remain. Hiding or restoring bars leaves the playback clock and backing untouched. A pass whose changed bar has already begun does not qualify; the next full pass uses the new visibility. Density and tempo changes begin on the next bar's downbeat with continuous backing and no new count-in.</p>
     <p><b>Sound effects</b> in Devices & Audio lets you choose <b>Band leader</b> for spoken samples (the default), <b>Video game</b> for short tones and arpeggios, or <b>None</b> to silence encouragement and tempo-change cues. Instrument audio, the metronome, scoring and LEDs are unchanged. Choose while stopped; the preference is saved in this browser.</p>
     <p>Your last loaded style is saved in this browser and restored while stopped, even if its original file or folder is unavailable. Previewing a style does not replace that saved copy. Selected MIDI input and LED output ports are remembered too, including Off. After the first connection, MIDI reconnects automatically when permission is already granted or the remembered device is plugged back in. Otherwise use <b>Connect MIDI</b>. Automatic restoration never starts playback or loads sounds.</p>
     <p><b>login</b> opens the account controls in Mastery; choose <b>Sign in with Google</b> to sync your scores, levels, mastery and trophies across browsers, computers and the hosted app. When signed in, the header shows your initials and <b>logout</b>. Signed-out progress stays in this browser. The merge checkbox copies that signed-out progress into the account you choose; automatic sign-in restoration does not copy it. Cloud errors do not erase local account progress. Wait for <b>Progress synced</b> before moving to another device; use <b>Retry sync</b> after an error.</p>
@@ -438,17 +438,17 @@ const transport = new Transport({
       audio.encourage('qualifying');
     }
     if (advancement?.memoryRestored) {
-      queuePracticeChange(makeExercise(), true);
+      queuePracticeChange(makeExercise(true));
       notify(`Below ${QUALIFYING_SCORE}%: one bar restored. ${advancement.hiddenBars} of ${scoredExercise.bars} bars remain hidden. Score ${QUALIFYING_SCORE}%+ to hide another bar.`);
     } else if (advancement?.slowedDown) {
       $('practice-speed').value = String(advancement.nextSpeed);
-      queuePracticeChange(makeExercise());
-      notify(`Let's ease the tempo: three-loop average below 60%. Speed drops to ${advancement.nextSpeed}% at the next loop; density stays at level ${progression.level}.`);
+      queuePracticeChange(makeExercise(true));
+      notify(`Let's ease the tempo: three-loop average below 60%. Speed drops to ${advancement.nextSpeed}% at the next bar; density stays at level ${progression.level}.`);
     } else if (advancement) {
       const leveledUp = progression.level > scoredExercise.level;
       if (advancement.nextSpeed) $('practice-speed').value = String(advancement.nextSpeed);
       if (advancement.nextSpeed || leveledUp || advancement.hiddenBars != null) {
-        queuePracticeChange(makeExercise(), leveledUp || isMastered || advancement.hiddenBars != null);
+        queuePracticeChange(makeExercise(!leveledUp));
       }
 
       const advRes = recordAdvancementToMastery(mastery, {
@@ -475,10 +475,10 @@ const transport = new Transport({
 
       notify(advancement.memoryStarted ? `Level ${maxLevel} mastered ✓! Play by memory starts now: the last bar is hidden.${fanfareNotice}` :
         advancement.bonusMemoryMastered ? 'Bonus memory mastered! Keep playing entirely by memory at 125%.' :
-        advancement.memoryMastered ? 'Entire pattern played by memory! 125% bonus speed starts now, with every bar hidden.' :
+        advancement.memoryMastered ? 'Entire pattern played by memory! 125% bonus speed starts at the next bar, with every bar hidden.' :
         scoredExercise.memoryActive ? `${advancement.hiddenBars} of ${scoredExercise.bars} bars hidden. ${advancement.hiddenBars === scoredExercise.bars ? 'Pass the entire pattern by memory next!' : `Score ${QUALIFYING_SCORE}%+ to hide the next bar.`}` :
-        advancement.nextSpeed ? `Congratulations! Three loops scored ${QUALIFYING_SCORE}% or higher at ${scoredExercise.practiceSpeed}%. Speed increases to ${advancement.nextSpeed}% at the next loop, at level ${progression.level}. Keep playing!` :
-        leveledUp ? `Congratulations! Three loops scored ${QUALIFYING_SCORE}% or higher. Level ${progression.level} starts now. Keep playing!` :
+        advancement.nextSpeed ? `Congratulations! Three loops scored ${QUALIFYING_SCORE}% or higher at ${scoredExercise.practiceSpeed}%. Speed increases to ${advancement.nextSpeed}% at the next bar, at level ${progression.level}. Keep playing!` :
+        leveledUp ? `Congratulations! Three loops scored ${QUALIFYING_SCORE}% or higher. Level ${progression.level} starts at the next bar. Keep playing!` :
         `Congratulations! Three loops scored ${QUALIFYING_SCORE}% or higher on the top level. Pattern mastered! Keep playing.`);
     }
 
@@ -515,15 +515,20 @@ function showPracticeChange(nextExercise, cue = true) {
     audio.tempoChange(nextExercise.playbackBpm < exercise.playbackBpm ? 'down' : 'up');
   }
   exercise = nextExercise;
-  notation.render(exercise, notationKey());
+  if (notation.exercise?.target === exercise.target && notation.exercise?.backing === exercise.backing) {
+    notation.updateMemory(exercise);
+  } else notation.render(exercise, notationKey());
   lastPadKey = '';
   updateDensity();
   updateExerciseDescription();
   updateProgress();
 }
-function queuePracticeChange(nextExercise, immediate = false) {
-  if (transport.loop && immediate) transport.advanceExercise(nextExercise, nextExercise.playbackBpm);
-  else if (transport.loop) transport.queueExercise(nextExercise, nextExercise.playbackBpm);
+function queuePracticeChange(nextExercise) {
+  if (transport.loop && nextExercise.target === transport.exercise.target &&
+      nextExercise.backing === transport.exercise.backing && nextExercise.playbackBpm === transport.bpm) {
+    transport.updateMemory(nextExercise);
+    showPracticeChange(nextExercise);
+  } else if (transport.loop) transport.advanceExercise(nextExercise, nextExercise.playbackBpm);
   else showPracticeChange(nextExercise);
 }
 function stopPractice() {
@@ -531,9 +536,10 @@ function stopPractice() {
   transport.stop();
   if (pending) showPracticeChange(pending, false);
 }
-function makeExercise() {
+function makeExercise(reusePattern = false) {
   const section = Number($('section').value);
-  const full = buildExercise(style, { section, bars: Number($('bars').value), trackId: $('focus').value, level: progression.level, harmony: randomizedHarmony });
+  const full = reusePattern ? exercise :
+    buildExercise(style, { section, bars: Number($('bars').value), trackId: $('focus').value, level: progression.level, harmony: randomizedHarmony });
   const normalBpm = Math.round(style.tempos.filter(t => t.tick <= style.sections[section].start).at(-1)?.bpm ?? 120);
   return practiceExercise(full, {
     bar: $('practice-bar').value === '' ? null : Number($('practice-bar').value),
@@ -581,10 +587,6 @@ function resetProgress() {
   const saved = leafProgress(mastery, selectedMasteryContext());
   const savedLevel = Math.max(1, Math.min(progression.maxLevel, saved.highestLevel || 1));
   if (savedLevel > 1) progression.selectLevel(savedLevel);
-  if (savedLevel === progression.maxLevel && saved.mastered) {
-    progression.memoryActive = true;
-    progression.hiddenBars = Math.max(1, saved.memoryBars || 0);
-  }
   history = [];
   updateProgress();
 }
@@ -687,7 +689,7 @@ function updateTracks(preferred = $('focus').value) {
 function trackLayers() {
   const track = styleTracks(style).find(track => track.id === $('focus').value);
   if (!track) throw new Error('Select a playable track from this style.');
-  return LAYERS[track.part];
+  return practiceLayers(track);
 }
 
 function masteryCatalog(source) {
@@ -1800,7 +1802,7 @@ function changeHarmony(next) {
     randomizedHarmony = previous;
     throw error;
   }
-  progression.streak = 0;
+  progression.selectLevel(progression.level);
   completedQualifyingScores = null;
   history = [];
   rebuild();
@@ -2173,7 +2175,11 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pagehide', () => stopPractice());
 let resizeTimer;
+let notationWidth = $('notation').clientWidth;
 new ResizeObserver(() => {
+  const width = $('notation').clientWidth;
+  if (width === notationWidth) return;
+  notationWidth = width;
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
     try { if (exercise) notation.render(exercise, notationKey()); }

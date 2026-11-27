@@ -433,8 +433,13 @@ export async function verifyContinuousGameplay({ preserveMastery = false } = {})
   };
   const advance = time => { now = time; transport.tick(); };
   const completeLoop = (perfect, closeFirst = false) => {
-    const score = transport.scores.get(transport.cycle);
-    const count = typeof perfect === 'number' ? Math.floor(score.expected.length * perfect) : perfect ? score.expected.length : 0;
+    if (transport.pending) advance(transport.pendingStart);
+    let score = transport.scores.get(transport.cycle);
+    if (score.exercise !== transport.exercise) {
+      advance(score.endTime + score.halfTolerance + transport.latencyMs + 1);
+      score = transport.scores.get(transport.cycle);
+    }
+    const count = typeof perfect === 'number' ? Math.round(score.expected.length * perfect) : perfect ? score.expected.length : 0;
     for (const [index, note] of score.expected.slice(0, count).entries()) {
       const offset = closeFirst && index === 0 ? (score.perfectTolerance + score.halfTolerance) / 2 : 0;
       transport.input(note.pitch, true, note.time + transport.latencyMs + offset);
@@ -483,17 +488,18 @@ export async function verifyContinuousGameplay({ preserveMastery = false } = {})
       check(encouragements.at(-1)?.kind === 'advance', 'The third qualifying loop uses a longer achievement phrase');
       check(ENCOURAGEMENT_SAMPLES.advance.includes(encouragements.at(-1).file), 'Achievement phrases contain multiple syllables');
       check(transport.pending?.practiceSpeed === speed, `${speed}% speed queued after three qualifying loops`);
-      completeLoop(true);
+      advance(transport.pendingStart);
       check(transport.exercise.practiceSpeed === speed, `${speed}% speed applied at boundary`);
       check($('record').getAttribute('aria-pressed') === 'true', 'Record stays active through speed increase');
     }
     for (let i = 0; i < 3; i++) completeLoop(true);
-    check(transport.exercise.level === 2 && !transport.pending, 'Next density starts immediately without stopping');
+    check(transport.pending?.level === 2, 'Next density waits for the next bar downbeat without stopping');
     check($('streak').querySelectorAll('.filled.pass').length === 3 && encouragements.at(-1)?.kind === 'advance', 'Density level-up lights the third LED and plays a longer phrase');
+    advance(transport.pendingStart);
     check(transport.exercise.level === 2 && $('level-badge').textContent.includes('LEVEL 2'), 'Notation and density UI follow the new exercise');
     for (let i = 0; i < 3; i++) completeLoop(false);
     check(transport.pending?.practiceSpeed === 75, 'Struggling queues a slower tempo');
-    completeLoop(false);
+    advance(transport.pendingStart);
     check(transport.exercise.practiceSpeed === 75 && transport.exercise.level === 2, 'Slowdown preserves unlocked density');
     check(directions.join(',') === 'up,up,down', 'Spoken tempo cues match speed changes, not density changes');
     check(encouragements.some(cue => cue.kind === 'qualifying'), 'Qualifying four-bar patterns play encouragement samples');
@@ -534,6 +540,9 @@ export async function verifyContinuousGameplay({ preserveMastery = false } = {})
     check(transport.exercise.practiceSpeed === 100 && transport.exercise.level === 4 && !transport.pending, 'Skipping to level 4 starts memory at normal speed immediately');
     check(transport.exercise.memoryActive && transport.exercise.hiddenBars === 1, 'Memory starts with only the last bar hidden');
     const scoreElement = document.querySelector('.notation');
+    const memorySvg = scoreElement.querySelector('svg');
+    const memoryOrigin = transport.origin;
+    const memoryEvents = transport.events;
     check(scoreElement.textContent.includes('Play by memory'), 'Hidden notation is replaced by the memory message');
     check(!scoreElement.querySelector('svg').getAttribute('aria-label').includes('Chords: ' + transport.exercise.chords.join(', ')), 'Accessible score does not list hidden chords');
     check(JSON.stringify(fanfares.at(-1)) === JSON.stringify(masteryFanfarePitches('Dm')), 'Mastery fanfare follows the selected minor key');
@@ -541,6 +550,7 @@ export async function verifyContinuousGameplay({ preserveMastery = false } = {})
     const directionsBeforeBonus = directions.length;
     completeLoop(true);
     check(transport.exercise.hiddenBars === 2 && transport.exercise.practiceSpeed === 100, 'One qualifying memory loop hides another bar, not three loops');
+    check(scoreElement.querySelector('svg') === memorySvg && transport.origin === memoryOrigin && transport.events === memoryEvents, 'Memory masking preserves the engraved score, playback clock and backing events');
     completeLoop(false);
     check(transport.exercise.hiddenBars === 1 && !transport.pending, 'A below-80% memory loop immediately restores one bar');
     for (let i = 0; i < 3; i++) completeLoop(true);
@@ -548,7 +558,9 @@ export async function verifyContinuousGameplay({ preserveMastery = false } = {})
     check(scoreElement.querySelectorAll('.vf-notehead').length === 0, 'Fully hidden score contains no target noteheads');
     check(scoreElement.textContent.match(/Play by memory/g)?.length === 4, 'Each hidden bar has its own memory message');
     completeLoop(true);
-    check(transport.exercise.practiceSpeed === 125 && transport.exercise.playbackBpm === 150 && transport.exercise.hiddenBars === 4, 'Passing a fully hidden loop immediately starts bonus memory');
+    check(transport.pending?.practiceSpeed === 125, 'Passing a fully hidden loop queues bonus speed for the next bar');
+    advance(transport.pendingStart);
+    check(transport.exercise.practiceSpeed === 125 && transport.exercise.playbackBpm === 150 && transport.exercise.hiddenBars === 4, 'Bonus memory starts on the next bar downbeat');
     check(transport.mode === 'record' && directions.length === directionsBeforeBonus, 'Bonus transition continues recording without replacing the fanfare with an ordinary tempo cue');
     check($('streak').querySelectorAll('i').length === 1, 'Memory uses a single qualifying-loop indicator');
     for (let i = 0; i < 2; i++) completeLoop(true);
@@ -558,6 +570,30 @@ export async function verifyContinuousGameplay({ preserveMastery = false } = {})
     check($('layers').children[3].textContent.includes('✓'), 'Restoring a memory bar preserves the level 4 checkmark');
     $('stop').click();
     check(audio.celebrationVoices.size === 0, 'Explicit Stop cancels all remaining mastery sounds');
+    $('randomize-chords').click();
+    check(!scoreElement.textContent.includes('Play by memory'), 'New chords show every bar before asking for memory');
+    check($('level-badge').textContent.includes('LEVEL 4') && $('layers').children[3].textContent.includes('✓'), 'New chords preserve earned density and mastery');
+    $('record').click();
+    await waitForRecord();
+    const learnedPattern = transport.exercise;
+    for (let i = 0; i < 2; i++) completeLoop(true);
+    check(!transport.exercise.memoryActive, 'The new pattern stays visible until three qualifying full-density loops');
+    completeLoop(true);
+    check(transport.exercise.memoryActive && transport.exercise.target === learnedPattern.target &&
+      transport.exercise.backing === learnedPattern.backing, 'Memory tests exactly the newly learned pattern without generating new notes');
+    $('stop').click();
+    $('restore-chords').click();
+    check(!scoreElement.textContent.includes('Play by memory'), 'Restoring source harmony also shows the changed pattern');
+    const focus = $('focus').value;
+    $('focus').value = [...$('focus').options].find(option => option.value !== focus).value;
+    $('focus').dispatchEvent(new Event('change'));
+    $('focus').value = focus;
+    $('focus').dispatchEvent(new Event('change'));
+    check($('level-badge').textContent.includes('LEVEL 4') && !scoreElement.textContent.includes('Play by memory'),
+      'Returning to a mastered part restores density without hiding an unverified pattern');
+    $('bars').value = '8';
+    $('bars').dispatchEvent(new Event('change'));
+    check(!scoreElement.textContent.includes('Play by memory'), 'Increasing pattern length does not hide unfamiliar bars');
     const beforeDrill = encouragements.length;
     $('practice-bar').value = '0';
     $('practice-bar').dispatchEvent(new Event('change'));
@@ -1361,7 +1397,13 @@ export async function verifyNotationLayout() {
       check(notation.feedbackMarks.length === 0, 'Wrong-note overlay clears');
       for (const hiddenBars of [...new Set([1, bars])]) {
         const memory = { ...exercise, memoryActive: true, hiddenBars };
-        notation.render(memory, 'C');
+        const svg = host.querySelector('svg');
+        const cursor = notation.cursor;
+        const scroll = host.scrollTop;
+        notation.updateMemory(memory);
+        check(host.querySelector('svg') === svg && notation.cursor === cursor &&
+          host.scrollTop === Math.min(scroll, Math.max(0, host.scrollHeight - host.clientHeight)),
+        'Memory visibility reuses the score and preserves its cursor and scrolling within content bounds');
         check(host.textContent.match(/Play by memory/g)?.length === hiddenBars, 'Each hidden bar replaces its notation with a memory message');
         check(notation.feedbackEntries.every(entry => entry.bar < bars - hiddenBars), 'Hidden bars have no target-note entries or audition buttons');
         const tick = (bars - 1) * exercise.barTicks;
@@ -1375,6 +1417,13 @@ export async function verifyNotationLayout() {
         notation.clearFeedback();
         if (hiddenBars === bars) check(host.querySelectorAll('.vf-notehead').length === 0, 'Entire memory pattern has no target noteheads after feedback clears');
       }
+      notation.updateMemory(exercise);
+      const first = exercise.target[0];
+      notation.feedback(first.pitch, first.tick, true);
+      notation.updateMemory({ ...exercise, memoryActive: true, hiddenBars: bars });
+      notation.clearFeedback();
+      notation.updateMemory(exercise);
+      check(!host.querySelector('[data-timing]') && notation.feedbackEntries.length > 0, 'Restoring hidden bars restores targets without stale timing highlights');
     }
     return checks;
   } finally {

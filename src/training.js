@@ -1,9 +1,16 @@
 export const LAYERS = {
-  full: ['Kicks + on-beat roots', 'Add snares + off-beat roots', 'Add on-beat hi-hats + other on-beat notes', 'All source notes'],
-  drums: ['All kick notes', 'Add all snare / cross-stick notes', 'Add on-beat hi-hat notes', 'Add offbeat hi-hats + all percussion / fills'],
-  bass: ['Root notes on the main beats', 'Add root notes off the beat', 'Add other notes on the main beats', 'All source bass notes'],
-  chords: ['Chord roots on the main beats', 'Add chord roots off the beat', 'Add other chord notes on the main beats', 'All source chord notes'],
+  full: ['Early pitched notes + kicks', 'Add chord shapes, beat roots + snares', 'Add other pulse notes + hi-hats', 'All source notes'],
+  drums: ['Kick notes first', 'Add snare / cross-stick notes', 'Add on-pulse hi-hat notes', 'All source drums / percussion / fills'],
+  bass: ['Early on-pulse roots', 'Add remaining on-pulse roots', 'Add other on-pulse notes', 'All source bass notes'],
+  chords: ['One voice on early pulses', 'Add chord shapes on those attacks', 'Add remaining on-pulse notes', 'All source chord notes'],
 };
+const partLayers = {
+  pad: ['One voice at each entry', 'Add a second voice', 'Add a third voice', 'All source pad notes'],
+  phrase: ['Strong-pulse phrase notes', 'Add remaining on-pulse notes', 'Add accented offbeat notes', 'All source phrase notes'],
+};
+const kickPitches = [33, 35, 36];
+const snarePitches = [31, 37, 38, 40];
+export const practiceLayers = track => partLayers[track.stylePart] ?? LAYERS[track.part];
 const pitchClasses = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 export const pitchName = pitch => `${pitchClasses[pitch % 12]}${Math.floor(pitch / 12) - 1}`;
 export const partOf = n => n.yamaha?.destination === 8 || n.yamaha?.destination === 9 ? 'drums' :
@@ -40,7 +47,7 @@ export function styleTracks(style) {
       const part = partOf(note);
       trackCounts.set(note.track, (trackCounts.get(note.track) ?? 0) + 1);
       tracks.set(id, {
-        id, part, channel: note.channel, track: note.track,
+        id, part, stylePart: stylePartOf(note, style.sourceType), channel: note.channel, track: note.track,
         name: `${part === 'drums' ? 'Drums' : part === 'bass' ? 'Bass' : families[Math.floor(note.program / 8)]} · Track ${note.track + 1} / Ch ${note.channel + 1}${part === 'drums' ? '' : ` · GM ${note.program + 1}`}`,
         trackName: (note.trackName ?? '').replace(/\0/g, '').trim(),
       });
@@ -74,62 +81,214 @@ function onMainBeat(tick, ppq, denominator) {
   return Math.abs(beat - Math.round(beat)) < .06;
 }
 
-function pitchedNoteTier(note, root, ppq, denominator) {
-  const onBeat = onMainBeat(note.tick, ppq, denominator);
-  const isRoot = root !== undefined && note.pitch % 12 === root;
-  if (isRoot && onBeat) return 1;
-  if (isRoot) return 2;
-  if (onBeat) return 3;
-  return 4;
+function pulseInfo(ppq, meter) {
+  const compound = meter.denominator === 8 && meter.numerator > 3 && meter.numerator % 3 === 0;
+  return { ticks: ppq * 4 / meter.denominator * (compound ? 3 : 1), count: meter.numerator / (compound ? 3 : 1) };
 }
 
-function compareExerciseNotes(a, b, ppq, denominator) {
-  if (a.tier !== b.tier) return a.tier - b.tier;
-  const beatTicks = ppq * 4 / denominator;
-  const aDist = Math.min(a.tick % beatTicks, beatTicks - (a.tick % beatTicks)) / beatTicks;
-  const bDist = Math.min(b.tick % beatTicks, beatTicks - (b.tick % beatTicks)) / beatTicks;
-  if (Math.abs(aDist - bDist) > 0.01) return aDist - bDist;
-  const aInst = a.part === 'bass' ? 0 : 1;
-  const bInst = b.part === 'bass' ? 0 : 1;
-  if (aInst !== bInst) return aInst - bInst;
-  if (a.tick !== b.tick) return a.tick - b.tick;
-  if ((b.velocity ?? 100) !== (a.velocity ?? 100)) return (b.velocity ?? 100) - (a.velocity ?? 100);
-  return a.pitch - b.pitch;
+function rankBarNotes(notes, { start, ppq, meter, sourceType, rootAt, voices }) {
+  const pulse = pulseInfo(ppq, meter);
+  const position = note => (note.tick - start) / pulse.ticks;
+  const onPulse = note => Math.abs(position(note) - Math.round(position(note))) < .06;
+  const early = note => (onPulse(note) ? Math.round(position(note)) : position(note)) <
+    Math.min(2, Math.ceil(pulse.count / 2));
+  const tracks = new Map();
+  for (const note of notes) {
+    const id = trackIdOf(note);
+    if (!tracks.has(id)) tracks.set(id, []);
+    tracks.get(id).push(note);
+  }
+  const ranked = [];
+  for (const [id, trackNotes] of tracks) {
+    const groups = groupNotes(trackNotes);
+    const earlyGroups = groups.filter(group => early(group.notes[0]));
+    const earlyPulses = earlyGroups.filter(group => onPulse(group.notes[0]));
+    const entries = new Set((earlyPulses.length ? earlyPulses : earlyGroups.length ? earlyGroups.slice(0, 1) : groups.slice(0, 1))
+      .map(group => group.tick));
+    const offbeatVelocity = Math.max(0, ...trackNotes.filter(note => !onPulse(note)).map(note => note.velocity ?? 100));
+    for (const group of groups) {
+      const reference = voices.get(id) ?? (trackNotes[0].part === 'bass' ? 36 : 60);
+      const ordered = [...group.notes].sort((a, b) =>
+        Number(b.pitch % 12 === rootAt(b)) - Number(a.pitch % 12 === rootAt(a)) ||
+        Math.abs(a.pitch - reference) - Math.abs(b.pitch - reference) || a.pitch - b.pitch);
+      const voice = ordered[0].pitch;
+      voices.set(id, voice);
+      const pitches = [...new Set(ordered.map(note => note.pitch))];
+      for (const note of ordered) {
+        const stylePart = stylePartOf(note, sourceType);
+        const beat = onPulse(note);
+        let tier;
+        if (note.part === 'drums') {
+          tier = [1, 2, 3, 4].find(level => drumLayer(note, level, ppq, meter));
+        } else if (note.part === 'bass') {
+          const root = note.pitch % 12 === rootAt(note);
+          tier = beat && root ? early(note) ? 1 : 2 : beat ? 3 : 4;
+        } else if (stylePart === 'pad') {
+          tier = Math.min(4, pitches.indexOf(note.pitch) + 1);
+        } else if (stylePart === 'phrase') {
+          const index = Math.round(position(note));
+          tier = beat ? index === 0 || index === Math.floor(pulse.count / 2) ? 1 : 2 :
+            (note.velocity ?? 100) === offbeatVelocity ? 3 : 4;
+        } else {
+          tier = entries.has(note.tick) ? note.pitch === voice ? 1 : 2 : beat ? 3 : 4;
+        }
+        ranked.push({
+          note, tier, start,
+          chordShape: note.part === 'chords' && stylePart !== 'pad' && stylePart !== 'phrase',
+          pulseOffset: position(note),
+          voiceOrder: note.part === 'drums' ? Number(!beat) :
+            note.part === 'bass' ? Number(note.pitch % 12 !== rootAt(note)) : pitches.indexOf(note.pitch),
+        });
+      }
+    }
+  }
+  return ranked;
 }
 
-function barLevelQuotas(barNotes) {
-  const total = barNotes.length;
-  if (total === 0) return [0, 0, 0, 0];
-  const rootsOnBeat = barNotes.filter(note => note.tier <= 1).length;
-  const allRoots = barNotes.filter(note => note.tier <= 2).length;
-  const allOnBeat = barNotes.filter(note => note.tier <= 3).length;
+function reserveChordSteps(units) {
+  const tracks = new Map();
+  for (const entry of units.filter(entry => entry.chordShape)) {
+    const track = trackIdOf(entry.note);
+    if (!tracks.has(track)) tracks.set(track, []);
+    tracks.get(track).push(entry);
+  }
+  for (const notes of tracks.values()) {
+    for (let stage = 3; stage >= 2; stage--) {
+      if (notes.some(entry => entry.tier === stage + 1)) continue;
+      const candidates = notes.filter(entry => entry.tier > 1 && entry.tier <= stage);
+      if (!candidates.length) continue;
+      const wholeAttack = stage === 3 && candidates.some(entry => entry.tier === 3);
+      candidates.sort((a, b) => b.tier - a.tier ||
+        (wholeAttack ? b.pulseOffset - a.pulseOffset : b.voiceOrder - a.voiceOrder) ||
+        b.pulseOffset - a.pulseOffset);
+      const last = candidates[0];
+      // Keep early roots intact; reserve a later attack, or a consistent extra voice.
+      for (const entry of candidates) {
+        if (Math.abs(entry.pulseOffset - last.pulseOffset) < .06 &&
+            (wholeAttack || entry.voiceOrder === last.voiceOrder)) entry.tier = stage + 1;
+      }
+    }
+  }
+}
 
-  let first = Math.max(rootsOnBeat, 1);
-  if (rootsOnBeat === 0) first = Math.max(1, Math.ceil(total * .25));
-  if (total >= 2 && first >= total) first = Math.min(total - 1, Math.max(1, Math.ceil(total * .25)));
-  first = Math.min(total, first);
+function prioritizeRecurringNotes(units) {
+  const activeBars = new Map();
+  const patterns = new Map();
+  for (const entry of units) {
+    const track = trackIdOf(entry.note);
+    if (!activeBars.has(track)) activeBars.set(track, new Set());
+    activeBars.get(track).add(entry.start);
+    const pitch = entry.note.pitch;
+    const instrument = kickPitches.includes(pitch) ? 'kick' :
+      snarePitches.includes(pitch) ? 'snare' : pitch;
+    const role = `${track}:${entry.note.part}:${entry.note.part === 'drums' ? instrument : entry.voiceOrder}`;
+    if (!patterns.has(role)) patterns.set(role, []);
+    const cohorts = patterns.get(role);
+    let cohort = cohorts.find(candidate =>
+      Math.abs(candidate.offset - entry.pulseOffset) < .06 &&
+      candidate.members.every(member => member.start !== entry.start));
+    if (!cohort) {
+      cohort = { track, offset: entry.pulseOffset, members: [], tier: entry.tier };
+      cohorts.push(cohort);
+    }
+    cohort.members.push(entry);
+    cohort.tier = Math.max(cohort.tier, entry.tier);
+  }
+  const cohorts = [...patterns.values()].flat();
+  const recurringTracks = new Set();
+  for (const cohort of cohorts) {
+    cohort.recurring = cohort.members.length > 1 && cohort.members.length === activeBars.get(cohort.track).size;
+    if (cohort.recurring) recurringTracks.add(cohort.track);
+  }
+  if (!recurringTracks.size) return;
+  for (const cohort of cohorts) {
+    if (!cohort.recurring && recurringTracks.has(cohort.track)) cohort.tier = Math.max(3, cohort.tier);
+  }
+  // Reserve whole recurring gestures, rather than a different note in each bar.
+  for (let stage = 3; stage >= 1; stage--) {
+    let eligible = cohorts.filter(cohort => cohort.tier <= stage);
+    const budget = units.length - Math.max(0, Math.min(4, units.length) - stage);
+    let size = eligible.reduce((sum, cohort) => sum + cohort.members.length, 0);
+    let needsAddition = !cohorts.some(cohort => cohort.tier === stage + 1);
+    while (eligible.length > 1 && (size > budget || needsAddition)) {
+      eligible.sort((a, b) => Number(a.recurring) - Number(b.recurring) ||
+        b.tier - a.tier || b.offset - a.offset);
+      const deferred = eligible.shift();
+      deferred.tier = stage + 1;
+      size -= deferred.members.length;
+      needsAddition = false;
+    }
+  }
+  for (const cohort of cohorts) {
+    for (const entry of cohort.members) {
+      entry.tier = cohort.tier;
+      entry.recurring = cohort.recurring;
+    }
+  }
+}
 
-  const minimumSecond = total >= 2 ? Math.max(first + (total > first ? 1 : 0), 2) : first;
-  let second = Math.max(allRoots, minimumSecond);
-  if (allRoots <= first) second = Math.max(minimumSecond, Math.ceil(total * .50));
-  if (total >= 3 && second >= total) second = Math.min(total - 1, Math.max(minimumSecond, Math.ceil(total * .50)));
-  second = Math.min(total, Math.max(first, second));
-
-  const minimumThird = total >= 3 ? Math.max(second + (total > second ? 1 : 0), 3) : second;
-  let third = Math.max(allOnBeat, minimumThird);
-  if (allOnBeat <= second) third = Math.max(minimumThird, Math.ceil(total * .75));
-  if (total >= 4 && third >= total) third = Math.min(total - 1, Math.max(minimumThird, Math.ceil(total * .75)));
-  third = Math.min(total, Math.max(second, third));
-
-  return [first, second, third, total];
+function selectLevelNotes(ranked, level) {
+  if (level === 4) return ranked.map(entry => entry.note);
+  // Scoring requires one input per pitch/onset, even if several source notes share it.
+  const units = new Map();
+  for (const entry of ranked) {
+    const key = `${entry.note.tick}:${entry.note.pitch}`;
+    const existing = units.get(key);
+    if (existing) {
+      existing.notes.push(entry.note);
+      existing.tier = Math.min(existing.tier, entry.tier);
+      existing.voiceOrder = Math.min(existing.voiceOrder, entry.voiceOrder);
+    } else {
+      units.set(key, { ...entry, notes: [entry.note] });
+    }
+  }
+  reserveChordSteps([...units.values()]);
+  prioritizeRecurringNotes([...units.values()].filter(entry => !entry.chordShape));
+  const byBar = new Map();
+  for (const entry of units.values()) {
+    if (!byBar.has(entry.start)) byBar.set(entry.start, []);
+    byBar.get(entry.start).push(entry);
+  }
+  const bars = [...byBar.values()].map(notes => ({
+    notes: notes.sort((a, b) =>
+      a.tier - b.tier || Number(Boolean(b.recurring)) - Number(Boolean(a.recurring)) ||
+      a.voiceOrder - b.voiceOrder || a.note.tick - b.note.tick || a.note.pitch - b.note.pitch),
+    count: 0,
+  }));
+  const total = units.size;
+  let count = 0;
+  for (let stage = 1; stage <= level; stage++) {
+    const previous = count;
+    for (const bar of bars) {
+      bar.desired = Math.min(bar.notes.length, Math.max(stage, bar.notes.filter(entry => entry.tier <= stage).length));
+    }
+    const remainingLevels = Math.max(0, Math.min(4, total) - stage);
+    while (count < total - remainingLevels) {
+      let candidates = bars.filter(bar => bar.count < bar.desired);
+      if (!candidates.length) {
+        if (count > previous) break;
+        candidates = bars.filter(bar => bar.count < bar.notes.length);
+      }
+      if (!candidates.length) break;
+      // Cover each bar before extending a denser bar; equal priorities grow round-robin.
+      candidates.sort((a, b) =>
+        Number(b.count < Math.min(stage, b.notes.length)) - Number(a.count < Math.min(stage, a.notes.length)) ||
+        a.notes[a.count].tier - b.notes[b.count].tier ||
+        Number(Boolean(b.notes[b.count].recurring)) - Number(Boolean(a.notes[a.count].recurring)) ||
+        a.notes[a.count].voiceOrder - b.notes[b.count].voiceOrder ||
+        a.count - b.count || a.notes[a.count].note.tick - b.notes[b.count].note.tick);
+      candidates[0].count++;
+      count++;
+    }
+  }
+  return bars.flatMap(bar => bar.notes.slice(0, bar.count).flatMap(entry => entry.notes));
 }
 
 function drumLayer(n, level, ppq, meter) {
   if (level === 4) return true;
-  if ([33, 35, 36].includes(n.pitch)) return true;
-  if (level >= 2 && [31, 37, 38, 40].includes(n.pitch)) return true;
-  const compound = meter.denominator === 8 && meter.numerator > 3 && meter.numerator % 3 === 0;
-  const pulseTicks = ppq * 4 / meter.denominator * (compound ? 3 : 1);
+  if (kickPitches.includes(n.pitch)) return true;
+  if (level >= 2 && snarePitches.includes(n.pitch)) return true;
+  const pulseTicks = pulseInfo(ppq, meter).ticks;
   const pulse = n.tick / pulseTicks;
   const onPulse = Math.abs(pulse - Math.round(pulse)) < .06;
   return level >= 3 && [42, 44, 46].includes(n.pitch) && onPulse;
@@ -314,8 +473,9 @@ export function buildExercise(style, { section = 0, bars = 4, focus = 'full', le
     if (missingPolicy) throw new Error(`Missing Yamaha CASM policy for source channel ${missingPolicy.channel + 1} in ${selected.name}. Restore harmony or select another section.`);
     backing = reharmonize(backing, harmony, barTicks, style.ppq, meter.denominator);
   }
-  const target = [];
+  const ranked = [];
   const chords = [];
+  const voices = new Map();
   const hasPolicies = backing.some(note => note.yamaha);
   const changes = harmony ? harmony.map((chord, bar) => ({ tick: bar * barTicks, chord })) : hasPolicies ? [] : harmonyChanges(backing);
   for (let bar = 0; bar < bars; bar++) {
@@ -334,21 +494,13 @@ export function buildExercise(style, { section = 0, bars = 4, focus = 'full', le
       (bass.find(n => onMainBeat(n.tick, style.ppq, meter.denominator)) ?? bass[0])?.pitch % 12;
     const practiceNotes = selectedTrack ? inBar.filter(n => trackIdOf(n) === trackId) : inBar;
     const candidates = practiceNotes.filter(note => focus === 'full' || note.part === focus);
-    if (level === 4) {
-      target.push(...candidates);
-    } else {
-      target.push(...candidates.filter(note => note.part === 'drums' &&
-        drumLayer(note, level, style.ppq, meter)));
-      const candidatesWithTier = candidates.filter(note => note.part !== 'drums').map(note => {
-        const root = changes.filter(change => change.tick <= note.tick).at(-1)?.chord.root ?? note.yamaha?.sourceRoot ?? fallbackRoot;
-        return { ...note, tier: pitchedNoteTier(note, root, style.ppq, meter.denominator) };
-      });
-      candidatesWithTier.sort((a, b) => compareExerciseNotes(a, b, style.ppq, meter.denominator));
-      const quotas = barLevelQuotas(candidatesWithTier);
-      const count = quotas[level - 1];
-      target.push(...candidatesWithTier.slice(0, count).map(({ tier, ...note }) => note));
-    }
+    ranked.push(...rankBarNotes(candidates, {
+      start, ppq: style.ppq, meter, sourceType: style.sourceType, voices,
+      rootAt: note => changes.filter(change => change.tick <= note.tick).at(-1)?.chord.root ??
+        note.yamaha?.sourceRoot ?? fallbackRoot,
+    }));
   }
+  const target = selectLevelNotes(ranked, level);
   target.sort((a, b) => a.tick - b.tick || a.pitch - b.pitch);
   const selectedParts = focus === 'full' ? ['drums', 'bass', 'chords'] : [focus];
   const markedTarget = target.map(n => ({ ...n, isTarget: true }));

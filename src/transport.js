@@ -1,4 +1,4 @@
-import { inputFeedback, LoopScore, TIMING_TOLERANCE_MS } from './training.js';
+import { inputFeedback, LoopScore, memoryBarHidden, TIMING_TOLERANCE_MS } from './training.js';
 
 export class Transport {
   constructor({ now = () => performance.now(), noteOn, noteOff, retune = () => {}, silence, guide, onState, onResult, onLoop, onError, onBeat = () => {} }) {
@@ -57,11 +57,11 @@ export class Transport {
       ]).sort((a, b) => a.tick - b.tick ||
         ({ off: 0, stop: 0, pitch: 1, retrigger: 2, on: 3 }[a.type] - { off: 0, stop: 0, pitch: 1, retrigger: 2, on: 3 }[b.type]));
   }
-  prepareScore(cycle, exercise) {
+  prepareScore(cycle, exercise, start = this.origin + cycle * this.duration) {
     if (this.mode === 'record' && (this.loop || cycle <= this.cycle)) {
       const bpm = cycle > this.cycle ? this.pendingBpm ?? this.bpm : this.bpm;
       const msPerTick = 60000 / bpm / exercise.ppq;
-      const startTime = this.origin + cycle * this.duration;
+      const startTime = start;
       const score = new LoopScore(exercise.groups, msPerTick, startTime, null, exercise.ppq);
       score.exercise = exercise;
       score.cycle = cycle;
@@ -74,47 +74,90 @@ export class Transport {
   setLoop(enabled) {
     this.loop = enabled;
     if (this.mode !== 'record') return;
-    if (enabled) this.prepareScore(this.cycle + 1, this.pending ?? this.exercise);
-    else this.scores.delete(this.cycle + 1);
+    if (enabled) this.prepareScore(this.pendingCycle ?? this.cycle + 1, this.pending ?? this.exercise,
+      this.pendingStart ?? this.origin + (this.cycle + 1) * this.duration);
+    else for (const cycle of this.scores.keys()) if (cycle > this.cycle) this.scores.delete(cycle);
   }
   queueExercise(exercise, bpm = this.bpm) {
     this.pending = exercise;
     this.pendingBpm = bpm;
-    this.prepareScore(this.cycle + 1, exercise);
+    this.pendingEvents = this.makeEvents(exercise);
+    this.pendingCycle = this.cycle + 1;
+    this.pendingStart = this.origin + this.pendingCycle * this.duration;
+    this.prepareScore(this.pendingCycle, exercise, this.pendingStart);
   }
   advanceExercise(exercise, bpm = this.bpm) {
     if (this.mode !== 'record' || !this.loop) {
-      throw new Error('Immediate exercise advancement requires looping Record mode.');
+      throw new Error('Bar-aligned exercise advancement requires looping Record mode.');
     }
-    // Scoring includes late input, so the outgoing pattern may have begun another pass.
-    // Replace that partial pass with a full new loop rather than repeating it.
-    const startTime = this.now();
-    if (startTime >= this.origin + (this.cycle + 1) * this.duration) this.cycle++;
+    this.pendingEvents = this.makeEvents(exercise);
+    const now = this.now();
+    const barMs = this.exercise.barTicks * this.msPerTick;
+    const startTime = this.origin + (Math.floor((now - this.origin) / barMs) + 1) * barMs;
+    const outgoingCycle = Math.max(this.cycle, Math.floor((now - this.origin) / this.duration));
+    this.pending = exercise;
+    this.pendingBpm = bpm;
+    this.pendingStart = startTime;
+    this.pendingCycle = outgoingCycle + 1;
+    // The outgoing partial pass cannot earn credit for the new pattern.
+    for (const cycle of this.scores.keys()) if (cycle >= outgoingCycle) this.scores.delete(cycle);
+    this.prepareScore(this.pendingCycle, exercise, startTime);
+    this.onState();
+  }
+  updateMemory(exercise) {
+    if (this.mode !== 'record' || !this.loop || this.pending ||
+        exercise.target !== this.exercise.target || exercise.backing !== this.exercise.backing ||
+        exercise.groups !== this.exercise.groups || exercise.playbackBpm !== this.bpm) {
+      throw new Error('Memory visibility changes require the same looping Record pattern and tempo.');
+    }
+    const currentCycle = Math.max(this.cycle, Math.floor((this.now() - this.origin) / this.duration));
+    let changedTick = Infinity;
+    for (let bar = 0; bar < exercise.bars; bar++) {
+      const tick = bar * exercise.barTicks;
+      if (memoryBarHidden(this.exercise, tick) !== memoryBarHidden(exercise, tick)) {
+        changedTick = tick;
+        break;
+      }
+    }
+    const position = this.heardPosition();
+    for (const [cycle, score] of this.scores) {
+      if (cycle > currentCycle || cycle === currentCycle && position < changedTick) score.exercise = exercise;
+    }
+    this.exercise = exercise;
+    this.onState();
+  }
+  applyPending() {
+    const startTime = this.pendingStart;
     this.silence({ feedback: false });
     this.activeNotes.clear();
     this.guide([]);
-    this.exercise = exercise;
-    this.bpm = bpm;
+    this.exercise = this.pending;
+    this.bpm = this.pendingBpm;
+    this.cycle = this.pendingCycle;
+    this.events = this.pendingEvents;
     this.pending = null;
     this.pendingBpm = null;
-    this.msPerTick = 60000 / bpm / exercise.ppq;
-    this.duration = exercise.durationTicks * this.msPerTick;
-    this.beatMs = 60000 / bpm * 4 / exercise.meter.denominator;
+    this.pendingEvents = null;
+    this.pendingCycle = null;
+    this.pendingStart = null;
+    this.msPerTick = 60000 / this.bpm / this.exercise.ppq;
+    this.duration = this.exercise.durationTicks * this.msPerTick;
+    this.beatMs = 60000 / this.bpm * 4 / this.exercise.meter.denominator;
     this.origin = startTime - this.cycle * this.duration;
-    this.position = 0;
     this.lastBeat = null;
-    this.events = this.makeEvents(exercise);
     this.eventIndex = 0;
     this.groupIndex = 0;
-    this.scores.clear();
-    this.prepareScore(this.cycle, exercise);
-    this.prepareScore(this.cycle + 1, exercise);
-    this.onLoop(this.cycle + 1);
-    this.onState();
+    this.prepareScore(this.cycle + 1, this.exercise);
   }
   tick() {
     if (this.mode === 'stop') return;
     const now = this.now();
+    let advanced = false;
+    if (this.loop && this.pending && now >= this.pendingStart) {
+      if (now - this.pendingStart > this.duration) throw new Error('Playback fell behind. Keep this tab active and restart the exercise.');
+      this.applyPending();
+      advanced = true;
+    }
     if (this.mode === 'record') {
       const beat = Math.floor((now - this.origin) / this.beatMs);
       if (beat !== this.lastBeat && !this.finishing) {
@@ -151,6 +194,36 @@ export class Transport {
         if (this.clickEnabled) this.onBeat(beat % this.exercise.meter.numerator === 0, false);
       }
     }
+    this.dispatchEvents();
+    if (advanced) {
+      this.onLoop(this.cycle + 1);
+      this.onState();
+    }
+    if (!this.waiting && elapsed >= this.duration) {
+      this.silence({ feedback: false });
+      this.activeNotes.clear();
+      this.guide([]);
+      if (!this.loop) {
+        if (this.mode === 'record') {
+          const halfTolerance = this.scores.get(this.cycle)?.halfTolerance ?? TIMING_TOLERANCE_MS;
+          this.finishing = this.origin + (this.cycle + 1) * this.duration + halfTolerance;
+        } else this.stop();
+        return;
+      }
+      // Do not burst missed notes after the browser has throttled the timer.
+      if (elapsed > this.duration * 2) throw new Error('Playback fell behind. Keep this tab active and restart the exercise.');
+      const nextStart = this.origin + (this.cycle + 1) * this.duration;
+      this.cycle++;
+      this.position = Math.max(0, (now - nextStart) / this.msPerTick);
+      this.eventIndex = 0;
+      this.groupIndex = 0;
+      if (!this.pending) this.prepareScore(this.cycle + 1, this.exercise);
+      this.dispatchEvents();
+      this.onLoop(this.cycle + 1);
+      this.onState();
+    }
+  }
+  dispatchEvents() {
     while (this.eventIndex < this.events.length && this.events[this.eventIndex].tick <= this.position + 1e-7) {
       const event = this.events[this.eventIndex++];
       if (this.waiting && event.type === 'on' && event.tick === this.waiting.group.tick) {
@@ -177,40 +250,6 @@ export class Transport {
         this.noteOn(retargeted, event.id);
         this.activeNotes.set(event.id, retargeted);
       }
-    }
-    if (!this.waiting && elapsed >= this.duration) {
-      this.silence({ feedback: false });
-      this.activeNotes.clear();
-      this.guide([]);
-      if (!this.loop) {
-        if (this.mode === 'record') {
-          const halfTolerance = this.scores.get(this.cycle)?.halfTolerance ?? TIMING_TOLERANCE_MS;
-          this.finishing = this.origin + (this.cycle + 1) * this.duration + halfTolerance;
-        } else this.stop();
-        return;
-      }
-      // Do not burst missed notes after the browser has throttled the timer.
-      if (elapsed > this.duration * 2) throw new Error('Playback fell behind. Keep this tab active and restart the exercise.');
-      const nextStart = this.origin + (this.cycle + 1) * this.duration;
-      this.cycle++;
-      if (this.pending) {
-        this.exercise = this.pending;
-        this.bpm = this.pendingBpm;
-        this.pending = null;
-        this.pendingBpm = null;
-        this.msPerTick = 60000 / this.bpm / this.exercise.ppq;
-        this.duration = this.exercise.durationTicks * this.msPerTick;
-        this.beatMs = 60000 / this.bpm * 4 / this.exercise.meter.denominator;
-        this.origin = nextStart - this.cycle * this.duration;
-        this.lastBeat = null;
-      }
-      this.position = Math.max(0, (now - nextStart) / this.msPerTick);
-      this.events = this.makeEvents(this.exercise);
-      this.eventIndex = 0;
-      this.groupIndex = 0;
-      this.prepareScore(this.cycle + 1, this.exercise);
-      this.onLoop(this.cycle + 1);
-      this.onState();
     }
   }
   input(pitch, on, timestamp = this.now()) {
@@ -265,6 +304,9 @@ export class Transport {
     this.finishing = null;
     this.pending = null;
     this.pendingBpm = null;
+    this.pendingStart = null;
+    this.pendingCycle = null;
+    this.pendingEvents = null;
     this.feedback = null;
     this.held.clear();
     this.silence({ feedback });

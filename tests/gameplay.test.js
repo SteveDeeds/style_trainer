@@ -161,14 +161,16 @@ function harness() {
   const results = [];
   const silences = [];
   const beats = [];
+  const notes = [];
   const transport = new Transport({
-    now: () => now, noteOn: () => {}, noteOff: () => {},
+    now: () => now, noteOn: (note, id) => notes.push({ note, id, time: now }), noteOff: () => {},
     silence: options => silences.push(options), guide: () => {}, onState: () => {},
     onResult: (result, loop, exercise) => results.push({ ...result, loop, exercise }),
     onLoop: () => {}, onError: error => { throw error; },
-    onBeat: (accent, countIn) => beats.push({ accent, countIn }),
+    onBeat: (accent, countIn) => beats.push({ accent, countIn, time: now }),
   });
-  return { transport, results, silences, beats, advance: time => { now = time; transport.tick(); } };
+  return { transport, results, silences, beats, notes,
+    advance: time => { now = time; transport.tick(); }, elapse: duration => { now += duration; } };
 }
 
 test('early loop downbeats keep full/half credit across boundaries without penalizing the outgoing loop', () => {
@@ -266,7 +268,7 @@ for (const [from, to] of [[75, 100], [100, 75], [75, 50]]) {
   });
 }
 
-test('density progression starts a full new loop immediately after the third qualifying result', () => {
+test('density progression waits for the next existing bar downbeat after the scoring grace window', () => {
   for (const latency of [0, 80, 400]) {
     const h = harness();
     const progression = new Progression(4);
@@ -287,18 +289,24 @@ test('density progression starts a full new loop immediately after the third qua
         const start = 2000 + cycle * 2000;
         h.advance(start);
         assert.equal(h.transport.input(60, true, start + latency), true);
-        h.advance(start + 2000);
+        if (cycle < 2) h.advance(start + 2000);
         h.advance(start + 2000 + 125 + latency + 1);
       }
       assert.equal(changes, 1);
-      assert.equal(h.transport.exercise.level, 2, 'no extra pass at the old density');
+      assert.equal(h.transport.exercise.level, 1, 'outgoing backing continues until the next downbeat');
+      assert.equal(h.transport.pending.level, 2);
+      assert.equal(h.transport.pendingStart, 10000, 'grace and latency do not shift the beat grid');
+      const score = h.transport.scores.get(h.transport.pendingCycle);
+      assert.equal(score.expected[0].hit, false, 'partial outgoing pass does not earn new-level credit');
+      assert.equal(h.transport.input(60, true, score.startTime - 50 + latency), true);
+      h.advance(10000);
+      assert.equal(h.transport.exercise.level, 2);
       assert.equal(h.transport.position, 0, 'new density starts with its full pattern');
       assert.equal(h.transport.pending, null);
       assert.equal(progression.streak, 0);
-      const score = h.transport.scores.get(h.transport.cycle);
-      assert.equal(score.startTime, 8126 + latency);
-      assert.equal(score.expected[0].hit, false, 'partial outgoing pass does not earn new-level credit');
-      assert.equal(h.transport.input(60, true, score.startTime + latency), true);
+      assert.equal(h.transport.scores.get(h.transport.cycle), score);
+      assert.equal(score.startTime, 10000);
+      assert.equal(score.expected[0].hit, true, 'incoming early downbeat credit survives activation');
       h.advance(score.endTime);
       h.advance(score.endTime + 125 + latency + 1);
       assert.equal(progression.streak, 1);
@@ -308,7 +316,7 @@ test('density progression starts a full new loop immediately after the third qua
   }
 });
 
-test('immediate speed changes preserve final grace-window credit and start fresh scoring', () => {
+test('bar-aligned speed changes preserve final grace-window credit and incoming early hits', () => {
   for (const [from, to] of [[50, 75], [100, 75], [100, 125]]) {
     const h = harness();
     const old = exerciseAt(from, 4);
@@ -333,14 +341,93 @@ test('immediate speed changes preserve final grace-window credit and start fresh
       h.advance(boundary + score.halfTolerance + 81);
       assert.equal(h.results[0].score, 50);
       assert.equal(h.results[0].exercise, old);
+      assert.equal(h.transport.exercise, old);
+      assert.equal(h.transport.pendingStart, boundary + h.transport.duration);
+      const fresh = h.transport.scores.get(h.transport.pendingCycle);
+      assert.equal(fresh.msPerTick, 60000 / next.playbackBpm / next.ppq);
+      assert.equal(fresh.startTime, boundary + h.transport.duration);
+      assert.equal(fresh.expected[0].hit, false);
+      assert.equal(h.transport.input(60, true, fresh.startTime - 50 + 80), true);
+      h.advance(fresh.startTime);
       assert.equal(h.transport.exercise, next);
       assert.equal(h.transport.position, 0);
-      const fresh = h.transport.scores.get(h.transport.cycle);
-      assert.equal(fresh.msPerTick, 60000 / next.playbackBpm / next.ppq);
-      assert.equal(fresh.startTime, boundary + score.halfTolerance + 81);
-      assert.equal(fresh.expected[0].hit, false);
-      assert.equal(h.transport.input(60, true, fresh.startTime + 80), true);
+      assert.equal(h.transport.scores.get(h.transport.cycle), fresh);
       assert.equal(fresh.expected[0].credit, 1);
+    } finally { h.transport.stop(); }
+  }
+});
+
+test('mid-pattern advancement dispatches the downbeat before UI work and preserves beat phase', () => {
+  const h = harness();
+  try {
+    const old = { ...exerciseAt(100), bars: 4, durationTicks: 7680 };
+    old.backing = [{ tick: 480, duration: 120, pitch: 40, velocity: 90 }];
+    const next = { ...old, level: 2, backing: [{ tick: 0, duration: 120, pitch: 43, velocity: 90 }] };
+    h.transport.start('record', old, 120);
+    const origin = h.transport.origin;
+    h.advance(origin + 125);
+    const events = h.transport.events;
+    const silenceCount = h.silences.length;
+    h.transport.advanceExercise(next);
+    assert.equal(h.transport.pendingStart, origin + 2000, 'next bar, not the end of the four-bar pattern');
+    assert.equal(h.silences.length, silenceCount, 'scheduling does not cut off outgoing backing');
+    h.advance(origin + 500);
+    assert.equal(h.notes.at(-1).note.pitch, 40);
+    assert.equal(h.transport.events, events);
+    h.transport.onLoop = () => h.elapse(150);
+    h.advance(origin + 2000);
+    assert.deepEqual(h.notes.at(-1), { note: next.backing[0], id: 0, time: origin + 2000 });
+    assert.equal(h.transport.origin + h.transport.cycle * h.transport.duration, origin + 2000);
+    h.advance(origin + 2155);
+    assert.equal(h.beats.filter(beat => beat.time === origin + 2000).length, 1);
+    h.advance(origin + 2500);
+    assert.equal(h.beats.at(-1).time, origin + 2500, 'UI time does not move subsequent beats');
+    assert.ok(h.beats.every(beat => !beat.countIn), 'advancement adds no count-in');
+  } finally { h.transport.stop(); }
+});
+
+test('unchanged loops reuse events and dispatch backing before the loop callback', () => {
+  const h = harness();
+  try {
+    const exercise = exerciseAt(100);
+    exercise.backing = [{ tick: 0, duration: 120, pitch: 40, velocity: 90 }];
+    h.transport.start('record', exercise, 120);
+    const events = h.transport.events;
+    const boundary = h.transport.origin + h.transport.duration;
+    h.transport.onLoop = () => h.elapse(150);
+    h.advance(boundary);
+    assert.equal(h.transport.events, events);
+    assert.equal(h.notes.at(-1).time, boundary);
+  } finally { h.transport.stop(); }
+});
+
+test('memory masks preserve clock, backing and hits; full-memory credit requires a fully hidden pass', () => {
+  for (const [before, after] of [[1, 2], [2, 1], [3, 4], [4, 4]]) {
+    const h = harness();
+    try {
+      const full = { ...exerciseAt(100, 4), bars: 4, durationTicks: 7680 };
+      const old = practiceExercise(full, { bpm: 120, normalBpm: 120, memoryActive: true, hiddenBars: before });
+      const next = practiceExercise(old, { bpm: 120, normalBpm: 120, memoryActive: true, hiddenBars: after });
+      h.transport.start('record', old, 120);
+      const boundary = h.transport.origin + h.transport.duration;
+      h.advance(boundary + 126);
+      const score = h.transport.scores.get(h.transport.cycle);
+      h.transport.input(60, true, boundary);
+      const snapshot = {
+        origin: h.transport.origin, position: h.transport.position, events: h.transport.events,
+        eventIndex: h.transport.eventIndex, silences: h.silences.length, startTime: score.startTime,
+      };
+      h.transport.updateMemory(next);
+      assert.equal(h.transport.origin, snapshot.origin);
+      assert.equal(h.transport.position, snapshot.position);
+      assert.equal(h.transport.events, snapshot.events);
+      assert.equal(h.transport.eventIndex, snapshot.eventIndex);
+      assert.equal(h.silences.length, snapshot.silences);
+      assert.equal(score.startTime, snapshot.startTime);
+      assert.equal(score.expected[0].hit, true);
+      assert.equal(score.exercise, before !== after && after === 4 ? old : next);
+      assert.equal(h.transport.scores.get(h.transport.cycle + 1).exercise, next);
+      assert.equal(h.transport.pending, null);
     } finally { h.transport.stop(); }
   }
 });
