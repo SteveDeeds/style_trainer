@@ -1,6 +1,6 @@
 import './style.css';
 import { createDemo, parseMidi } from './midi.js';
-import { buildExercise, buildStylePreview, inferChord, initialHarmony, LAYERS, masteryFanfarePitches, medianTimingOffset, partOf, pitchName, practiceExercise, Progression, QUALIFYING_SCORE, randomHarmony, STYLE_PARTS, stylePartOf, styleTracks, targetGroupAt, TIMING_TOLERANCE_MS, trackIdOf } from './training.js';
+import { buildExercise, buildStylePreview, inferChord, initialHarmony, LAYERS, masteryFanfarePitches, memoryBarHidden, medianTimingOffset, partOf, pitchName, practiceExercise, Progression, QUALIFYING_SCORE, randomHarmony, STYLE_PARTS, stylePartOf, styleTracks, targetGroupAt, TIMING_TOLERANCE_MS, trackIdOf } from './training.js';
 import { AudioEngine, monitorNote, SFX_TYPES } from './audio.js';
 import { MidiController } from './controller.js';
 import { Notation } from './notation.js';
@@ -35,8 +35,8 @@ document.querySelector('#app').innerHTML = `
       <button id="open-style" class="header-button" aria-haspopup="dialog">style</button>
       <button id="open-devices" class="header-button" aria-haspopup="dialog">Devices & Audio
         <span id="device-summary" class="connection-icons">
-          <span id="audio-connection" class="connection-icon disconnected" role="img" aria-label="Audio not ready" title="Audio not ready">${icon('speaker')}</span>
-          <span id="midi-connection" class="connection-icon disconnected" role="img" aria-label="MIDI disconnected" title="MIDI disconnected">${icon('keyboard')}</span>
+          <span id="audio-connection" class="connection-icon idle" role="img" aria-label="Audio not ready" title="Audio not ready">${icon('speaker')}</span>
+          <span id="midi-connection" class="connection-icon idle" role="img" aria-label="MIDI disconnected" title="MIDI disconnected">${icon('keyboard')}</span>
         </span>
       </button>
       <button id="header-account" class="header-button" aria-haspopup="dialog" aria-controls="mastery-dialog" disabled>login</button>
@@ -205,7 +205,7 @@ document.querySelector('#app').innerHTML = `
     <p><b>Browsing styles</b> opens a large workspace overlay with search, sorting, and folder, tempo-band, meter and difficulty filter buttons. No buttons selected means all; multiple buttons in a group match either choice. Ratings describe recurring Main-section grooves, grouping small performance offsets and recognizing triplets. Harder fills are separate. Analysis is cached locally and refreshed when source bytes or rating rules change. Broken sources are excluded, with errors listed separately; original files are untouched.</p>
     <p><b>Range</b> lets you drill any individual bar. At full-pattern settings and the original base BPM, <b>Speed</b> advances through 50% → 75% → 100% after three loops each scoring ${QUALIFYING_SCORE}% or higher, not necessarily in a row. Recording continues: "pick it up" or "come on" signals a tempo increase at a loop boundary. An average below 60% over the last three loops slows one step (125% → 100% → 75% → 50%) with a "drop" or "lay back" sample, keeping your density level. At 100%, three qualifying loops pass the density level without a tempo-change cue. Mastering level 4 saves its checkmark, plays an in-key trumpet-style fanfare (unless SFX is None), and moves to 125% bonus speed without stopping. You can also select 125% at any level without unlocking it; speed never automatically exceeds 125%. Changing tempo or density starts a fresh qualifying-loop count. Single-bar drills, 25%/90% speeds and a lowered base BPM remain practice-only. Loop off still finishes one pass and stops.</p>
     <p>The score emphasizes <b>note attacks</b>: short release rests can become a longer note, with a staccato dot for clearly short articulation. Meaningful rests remain. Ties are reserved for beat/bar boundaries; no automatic tenuto or legato is inferred. Audio and scoring retain source timing.</p>
-    <p><b>style</b> opens the local library, import and demo controls. <b>Devices & Audio</b> contains MIDI ports, SoundFont loading, Preview synth, click sound and diagnostics. Its speaker and keyboard icons show audio readiness and MIDI input connection; red slashed icons mean unavailable. <b>Chord progression</b> offers key selection, randomization and restore. Enable <b>On-screen keys</b> for playable pads; MIDI works with them hidden. Click a level indicator while stopped to skip ahead for the same credit. Three full-pattern recorded loops at ${QUALIFYING_SCORE}% or higher at normal tempo on level 4 master that section/instrument without playing the easier levels. Selection alone does not award credit. Confirmed density advances and the mastery bonus start a fresh loop immediately after scoring, without repeating the passed level or adding a count-in.</p>
+    <p><b>style</b> opens the local library, import and demo controls. <b>Devices & Audio</b> contains MIDI ports, SoundFont loading, Preview synth, click sound and diagnostics. Its speaker and keyboard icons are neutral before setup, orange with a spinning circle while loading or connecting, and green when ready; red slashed icons mean an operation failed. Hover for status details. <b>Chord progression</b> offers key selection, randomization and restore. Enable <b>On-screen keys</b> for playable pads; MIDI works with them hidden. Click a level indicator while stopped to skip ahead for the same credit. Three full-pattern recorded loops at ${QUALIFYING_SCORE}% or higher at normal tempo on level 4 master that section/instrument without playing the easier levels. Selection alone does not award credit. Then <b>Play by memory</b> hides the last bar first. Each single ${QUALIFYING_SCORE}%+ loop hides another bar; below ${QUALIFYING_SCORE}% restores one. Pass an entirely hidden pattern to start 125% bonus speed, still by memory. Only target hints disappear; held input, played-note feedback and scoring remain. Confirmed density and memory changes start a fresh loop immediately after scoring, without repeating the passed level or adding a count-in.</p>
     <p><b>Sound effects</b> in Devices & Audio lets you choose <b>Band leader</b> for spoken samples (the default), <b>Video game</b> for short tones and arpeggios, or <b>None</b> to silence encouragement and tempo-change cues. Instrument audio, the metronome, scoring and LEDs are unchanged. Choose while stopped; the preference is saved in this browser.</p>
     <p>Your last loaded style is saved in this browser and restored while stopped, even if its original file or folder is unavailable. Previewing a style does not replace that saved copy. Selected MIDI input and LED output ports are remembered too, including Off. After the first connection, MIDI reconnects automatically when permission is already granted or the remembered device is plugged back in. Otherwise use <b>Connect MIDI</b>. Automatic restoration never starts playback or loads sounds.</p>
     <p><b>login</b> opens the account controls in Mastery; choose <b>Sign in with Google</b> to sync your scores, levels, mastery and trophies across browsers, computers and the hosted app. When signed in, the header shows your initials and <b>logout</b>. Signed-out progress stays in this browser. The merge checkbox copies that signed-out progress into the account you choose; automatic sign-in restoration does not copy it. Cloud errors do not erase local account progress. Wait for <b>Progress synced</b> before moving to another device; use <b>Retry sync</b> after an error.</p>
@@ -249,6 +249,12 @@ let libraryFailure = null;
 let savedStarterAvailable = false;
 let localFontLoading = null;
 let inputAudioPreparation = null;
+let midiAutoReconnecting = null;
+let midiReconnectRequested = false;
+const readiness = {
+  audio: { pending: 0, error: null },
+  midi: { pending: 0, error: null },
+};
 let history = [];
 let lastPadKey = '';
 let completedQualifyingScores = null;
@@ -271,7 +277,9 @@ const notify = (message, error = false) => {
   }
 };
 const reportError = error => { console.error(error); notify(error.message || String(error), true); };
-const controller = new MidiController(handleInput, updateDevices, reportError);
+const controller = new MidiController(handleInput, updateDevices, reportError, {
+  onPermissionChange: () => { updateReadiness(); void autoReconnectMidi(); },
+});
 const notation = new Notation($('notation'), note => void auditionNote(note));
 const piano = new PianoKeyboard($('piano-keyboard'), $('piano-status'));
 let auditionRequest = 0;
@@ -351,7 +359,7 @@ async function auditionNote(source) {
 const transport = new Transport({
   noteOn: (note, id) => {
     audio.on(note, id);
-    if (note.isTarget) {
+    if (note.isTarget && !memoryBarHidden(transport.exercise, note.tick)) {
       litCounts.set(note.pitch, (litCounts.get(note.pitch) ?? 0) + 1);
       controller.light(note.pitch, true);
     }
@@ -375,12 +383,14 @@ const transport = new Transport({
         litCounts.delete(note.pitch);
         controller.light(note.pitch, false);
       } else litCounts.set(note.pitch, oldCount);
-      litCounts.set(pitch, (litCounts.get(pitch) ?? 0) + 1);
-      controller.light(pitch, true);
+      if (!memoryBarHidden(transport.exercise, transport.position)) {
+        litCounts.set(pitch, (litCounts.get(pitch) ?? 0) + 1);
+        controller.light(pitch, true);
+      }
     }
   },
   silence: options => { audio.silence(options); inputNotes.clear(); pendingInputNotes.clear(); litCounts.clear(); controller.clear(); },
-  guide: pitches => controller.guide(pitches),
+  guide: pitches => controller.guide(memoryBarHidden(transport.exercise, transport.position) ? [] : pitches),
   onState: () => updateTransport(),
   onResult: (result, loop, scoredExercise, inputs) => {
     history.push({ ...result, loop, level: scoredExercise.level, inputs, practiceOnly: scoredExercise.practiceOnly, speed: scoredExercise.practiceSpeed, tempoEligible: scoredExercise.nextSpeed != null });
@@ -401,7 +411,7 @@ const transport = new Transport({
       level: scoredExercise.level,
       maxLevel,
       score: result.score,
-      bpm: Number($('bpm').value),
+      bpm: scoredExercise.playbackBpm,
       counterId: progressCounterId,
       isPracticeOnly: Boolean(scoredExercise.practiceOnly),
     });
@@ -415,27 +425,30 @@ const transport = new Transport({
     const previousQualifyingScores = [...progression.qualifyingScores];
     const advancement = canSubmit ?
       progression.submitExercise(result.score, scoredExercise) : null;
-    const isMastered = advancement && !advancement.slowedDown && qualifiesForDetailedMastery({
-      completedLevel: scoredExercise.level, maxLevel, nextLevel: progression.level, nextSpeed: advancement.nextSpeed,
+    const isMastered = advancement && !advancement.slowedDown && !advancement.memoryRestored && !scoredExercise.memoryActive && qualifiesForDetailedMastery({
+      completedLevel: scoredExercise.level, maxLevel, nextLevel: progression.level, nextSpeed: advancement.nextSpeed, memoryStarted: advancement.memoryStarted,
     });
     let fanfareNotice = '';
-    if (advancement && !advancement.slowedDown) {
-      completedQualifyingScores = [...previousQualifyingScores, result.score];
+    if (advancement && !advancement.slowedDown && !advancement.memoryRestored) {
+      completedQualifyingScores = scoredExercise.memoryActive ? [result.score] : [...previousQualifyingScores, result.score];
       if (isMastered) fanfareNotice = playMasteryFanfare(scoredExercise);
       else if (scoredExercise.bars >= 4) audio.encourage('advance');
     } else if (canSubmit && result.score >= QUALIFYING_SCORE && scoredExercise.bars >= 4 &&
       (scoredExercise.nextSpeed != null || !scoredExercise.practiceOnly)) {
       audio.encourage('qualifying');
     }
-    if (advancement?.slowedDown) {
+    if (advancement?.memoryRestored) {
+      queuePracticeChange(makeExercise(), true);
+      notify(`Below ${QUALIFYING_SCORE}%: one bar restored. ${advancement.hiddenBars} of ${scoredExercise.bars} bars remain hidden. Score ${QUALIFYING_SCORE}%+ to hide another bar.`);
+    } else if (advancement?.slowedDown) {
       $('practice-speed').value = String(advancement.nextSpeed);
       queuePracticeChange(makeExercise());
       notify(`Let's ease the tempo: three-loop average below 60%. Speed drops to ${advancement.nextSpeed}% at the next loop; density stays at level ${progression.level}.`);
     } else if (advancement) {
       const leveledUp = progression.level > scoredExercise.level;
       if (advancement.nextSpeed) $('practice-speed').value = String(advancement.nextSpeed);
-      if (advancement.nextSpeed || leveledUp) {
-        queuePracticeChange(makeExercise(), leveledUp || isMastered);
+      if (advancement.nextSpeed || leveledUp || advancement.hiddenBars != null) {
+        queuePracticeChange(makeExercise(), leveledUp || isMastered || advancement.hiddenBars != null);
       }
 
       const advRes = recordAdvancementToMastery(mastery, {
@@ -446,17 +459,24 @@ const transport = new Transport({
         newLevel: progression.level,
         maxLevel,
         isMastered,
-        speedLadderGraduated: Boolean(advancement.nextSpeed === null && scoredExercise.practiceSpeed >= 100),
+        speedLadderGraduated: Boolean(advancement.memoryMastered && advancement.nextSpeed === 125),
+        memoryBars: advancement.hiddenBars || 0,
+        memoryPassed: Boolean(scoredExercise.memoryActive && scoredExercise.hiddenBars > 0),
+        memoryMastered: Boolean(advancement.memoryMastered),
+        bonusMemoryMastered: Boolean(advancement.bonusMemoryMastered),
         randomHarmonyQualified: Boolean(scoredExercise.randomized && scoredExercise.bars >= 4 && scoredExercise.practiceSpeed >= 100),
         score: result.score,
-        bpm: Number($('bpm').value),
+        bpm: scoredExercise.playbackBpm,
       });
       mastery = advRes.mastery;
       persistMastery();
       unlockedTrophies.push(...advRes.unlocked);
       updateDensity();
 
-      notify(isMastered ? `Level ${maxLevel} mastered ✓! ${advancement.nextSpeed === 125 ? '125% bonus speed starts now.' : 'Keep playing at your selected speed.'}${fanfareNotice}` :
+      notify(advancement.memoryStarted ? `Level ${maxLevel} mastered ✓! Play by memory starts now: the last bar is hidden.${fanfareNotice}` :
+        advancement.bonusMemoryMastered ? 'Bonus memory mastered! Keep playing entirely by memory at 125%.' :
+        advancement.memoryMastered ? 'Entire pattern played by memory! 125% bonus speed starts now, with every bar hidden.' :
+        scoredExercise.memoryActive ? `${advancement.hiddenBars} of ${scoredExercise.bars} bars hidden. ${advancement.hiddenBars === scoredExercise.bars ? 'Pass the entire pattern by memory next!' : `Score ${QUALIFYING_SCORE}%+ to hide the next bar.`}` :
         advancement.nextSpeed ? `Congratulations! Three loops scored ${QUALIFYING_SCORE}% or higher at ${scoredExercise.practiceSpeed}%. Speed increases to ${advancement.nextSpeed}% at the next loop, at level ${progression.level}. Keep playing!` :
         leveledUp ? `Congratulations! Three loops scored ${QUALIFYING_SCORE}% or higher. Level ${progression.level} starts now. Keep playing!` :
         `Congratulations! Three loops scored ${QUALIFYING_SCORE}% or higher on the top level. Pattern mastered! Keep playing.`);
@@ -518,6 +538,7 @@ function makeExercise() {
   return practiceExercise(full, {
     bar: $('practice-bar').value === '' ? null : Number($('practice-bar').value),
     bpm: Number($('bpm').value), normalBpm, speed: Number($('practice-speed').value),
+    memoryActive: progression.memoryActive, hiddenBars: progression.hiddenBars,
   });
 }
 function notationKey() {
@@ -550,7 +571,7 @@ function updateExerciseDescription() {
     const rules = [...new Set(policy.ranges.map(range => `${['Root Trans', 'Root Fixed', 'Guitar'][range.ntr] ?? `NTR ${range.ntr}`} / ${range.ntt}`))];
     $('target-description').textContent += ` · Source ${sourceHarmony(policy).name} · ${rules.join(', ')}`;
   }
-  $('practice-status').textContent = `${Math.round(exercise.playbackBpm * 10) / 10} BPM · ${exercise.practiceSpeed === 125 ? '125% bonus speed · ' : ''}${exercise.nextSpeed != null ? `${exercise.practiceSpeed}% · eligible for speed-up to ${exercise.nextSpeed}%` : exercise.practiceOnly ? 'Practice only — no level-up credit' : 'Full pattern · eligible for level-up'}`;
+  $('practice-status').textContent = `${Math.round(exercise.playbackBpm * 10) / 10} BPM · ${exercise.practiceSpeed === 125 ? '125% bonus speed · ' : ''}${exercise.memoryActive ? `Play by memory · ${exercise.hiddenBars}/${exercise.bars} bars hidden · below ${QUALIFYING_SCORE}% restores one bar` : exercise.nextSpeed != null ? `${exercise.practiceSpeed}% · eligible for speed-up to ${exercise.nextSpeed}%` : exercise.practiceOnly ? 'Practice only — no level-up credit' : 'Full pattern · eligible for level-up'}`;
   $('open-harmony').textContent = randomizedHarmony ? `Chord progression: ${$('harmony-key').value} · Randomized` : 'Chord progression: Original';
   $('harmony-summary').textContent = exercise.chords.filter(Boolean).join(' → ') || 'No source chord available';
 }
@@ -560,6 +581,10 @@ function resetProgress() {
   const saved = leafProgress(mastery, selectedMasteryContext());
   const savedLevel = Math.max(1, Math.min(progression.maxLevel, saved.highestLevel || 1));
   if (savedLevel > 1) progression.selectLevel(savedLevel);
+  if (savedLevel === progression.maxLevel && saved.mastered) {
+    progression.memoryActive = true;
+    progression.hiddenBars = Math.max(1, saved.memoryBars || 0);
+  }
   history = [];
   updateProgress();
 }
@@ -718,7 +743,7 @@ function updateDensity() {
   const saved = leafProgress(mastery, selectedMasteryContext());
   const unlockedLevel = Math.max(1, saved.highestLevel);
   $('level-badge').textContent = `LEVEL ${progression.level} / ${layers.length}`;
-  $('density-name').textContent = layers[progression.level - 1];
+  $('density-name').textContent = exercise?.memoryActive ? 'Play by memory' : layers[progression.level - 1];
   $('layers').replaceChildren(...layers.map((layer, i) => {
     const element = document.createElement('button');
     element.type = 'button';
@@ -771,12 +796,15 @@ function updateProgress() {
   }
   const qualifyingScores = completedQualifyingScores ?? progression.qualifyingScores;
   const count = qualifyingScores.length;
+  const required = exercise?.memoryActive ? 1 : 3;
   const progressText = `${count}/3 loops at ${QUALIFYING_SCORE}%+ (not necessarily consecutive)`;
-  $('streak-label').textContent = completedQualifyingScores ? `${progressText} · achievement complete` :
+  $('streak-label').textContent = exercise?.memoryActive ?
+    `Each ${QUALIFYING_SCORE}%+ loop hides one bar; below ${QUALIFYING_SCORE}% restores one${exercise.hiddenBars === exercise.bars ? exercise.practiceSpeed === 125 ? ' · bonus memory challenge' : ' · pass to reach 125% bonus speed' : ''}` :
+    completedQualifyingScores ? `${progressText} · achievement complete` :
     exercise?.nextSpeed != null ? `${progressText} · increase speed to ${exercise.nextSpeed}%` :
     exercise?.practiceOnly ? 'Practice only — these scores do not count toward level-up' :
     `${progressText} · ${progression.level === progression.maxLevel ? 'master this pattern' : 'advance'}`;
-  $('streak').replaceChildren(...Array.from({ length: 3 }, (_, i) => {
+  $('streak').replaceChildren(...Array.from({ length: required }, (_, i) => {
     const dot = document.createElement('i');
     if (i < qualifyingScores.length) {
       const score = qualifyingScores[i];
@@ -785,9 +813,9 @@ function updateProgress() {
     }
     return dot;
   }));
-  $('streak').classList.toggle('complete', count === 3);
+  $('streak').classList.toggle('complete', count >= required);
   $('streak').setAttribute('role', 'img');
-  $('streak').setAttribute('aria-label', `${count} of 3 qualifying loops`);
+  $('streak').setAttribute('aria-label', `${Math.min(count, required)} of ${required} qualifying loops`);
   $('score-history').replaceChildren(...history.map(r => {
     const span = document.createElement('span');
     span.textContent = `${Math.round(r.score)}%${r.score >= 100 ? ' ⭐' : ''}${r.tempoEligible ? ` · ${r.speed}% speed` : r.practiceOnly ? ' · drill' : ''}`;
@@ -839,6 +867,7 @@ function updateTransport() {
   $('connect-midi').disabled = busy;
   $('midi-input').disabled = busy;
   $('clear-sounds').disabled = busy || mode !== 'stop';
+  if (!busy && midiReconnectRequested) void autoReconnectMidi();
 }
 function updateDevices() {
   for (const [id, ports, current, placeholder] of [
@@ -860,6 +889,10 @@ function currentGroup() {
   return targetGroupAt(exercise.groups, tick, TIMING_TOLERANCE_MS / transport.msPerTick);
 }
 function updatePiano() {
+  if (memoryBarHidden(exercise, transport.waiting?.group.tick ?? transport.heardPosition()) && litCounts.size) {
+    litCounts.clear();
+    controller.clear();
+  }
   piano.update(pianoTargets(exercise, {
     mode: transport.mode, tick: transport.heardPosition(), waiting: transport.waiting,
     countIn: transport.mode === 'record' && performance.now() - transport.latencyMs < transport.origin,
@@ -867,18 +900,21 @@ function updatePiano() {
 }
 function updatePads() {
   const group = currentGroup();
-  const key = group ? `${group.pitches.join(',')}:${group.notes.map(n => n.part).join(',')}` : '';
-  $('target-hint').textContent = transport.waiting ? 'Your turn — play this shape' :
+  const padGroup = exercise.memoryActive ? {
+    pitches: [...new Set(exercise.target.map(note => note.pitch))].sort((a, b) => a - b), notes: exercise.target,
+  } : group;
+  const key = padGroup ? `${padGroup.pitches.join(',')}:${padGroup.notes.map(n => n.part).join(',')}` : '';
+  $('target-hint').textContent = memoryBarHidden(exercise, transport.waiting?.group.tick ?? transport.heardPosition()) ? 'Play by memory' : transport.waiting ? 'Your turn — play this shape' :
     transport.mode === 'record' && performance.now() < transport.origin ? 'Count-in — get ready' : 'Upcoming target shape';
   if (key === lastPadKey && $('practice-pads').childElementCount) return;
   // Never replace a held button: its release must still reach the original pitch.
   if (pointerNotes.size || pressedKeys.size) return;
   lastPadKey = key;
-  $('practice-pads').replaceChildren(...(group?.pitches ?? []).map((pitch, i) => {
+  $('practice-pads').replaceChildren(...(padGroup?.pitches ?? []).map((pitch, i) => {
     const button = document.createElement('button');
     button.className = 'note-pad';
     button.dataset.pitch = pitch;
-    const drum = group.notes.some(n => n.pitch === pitch && n.part === 'drums');
+    const drum = padGroup.notes.some(n => n.pitch === pitch && n.part === 'drums');
     const drumName = drum ? drumNotation(pitch).name : null;
     button.setAttribute('aria-label', `Play ${drumName ?? pitchName(pitch)}, MIDI note ${pitch}`);
     button.innerHTML = `<b>${drum ? drumName ?? 'Drum' : pitchName(pitch)}</b><small>MIDI ${pitch}</small><kbd>${shortcuts[i] ?? '·'}</kbd>`;
@@ -914,12 +950,46 @@ function playInput(pitch, on) {
   }
   catch (error) { reportError(error); }
 }
+async function withReadiness(kind, action) {
+  const state = readiness[kind];
+  if (!state.pending) state.error = null;
+  state.pending++;
+  updateReadiness();
+  try { return await action(); }
+  catch (error) {
+    if (error.name !== 'AbortError') state.error = error;
+    throw error;
+  } finally {
+    state.pending--;
+    updateReadiness();
+  }
+}
+function resumeAudio() {
+  return withReadiness('audio', () => audio.resume());
+}
+function autoReconnectMidi() {
+  if (controller.access) {
+    midiReconnectRequested = false;
+    return midiAutoReconnecting;
+  }
+  if (busy || midiAutoReconnecting) {
+    midiReconnectRequested = true;
+    return midiAutoReconnecting;
+  }
+  midiReconnectRequested = false;
+  midiAutoReconnecting = withReadiness('midi', () => controller.autoReconnect())
+    .catch(reportError).finally(() => {
+      midiAutoReconnecting = null;
+      if (midiReconnectRequested) void autoReconnectMidi();
+    });
+  return midiAutoReconnecting;
+}
 function prepareInputAudio() {
   if (inputAudioPreparation) return inputAudioPreparation;
-  inputAudioPreparation = (async () => {
+  inputAudioPreparation = withReadiness('audio', async () => {
     let ownsBusy = false;
     try {
-      const resumed = audio.resume();
+      const resumed = resumeAudio();
       if (audio.context.state === 'suspended') {
         notify('Click or tap the page once to enable audio for your MIDI controller.');
       }
@@ -942,21 +1012,21 @@ function prepareInputAudio() {
       }
       pendingInputNotes.clear();
       if (transport.mode === 'stop') notify(`Sounds ready. Play your MIDI controller.${starterWarning ? ` ${starterWarning}` : ''}`, Boolean(starterWarning));
-    } catch (error) {
-      if (error.name === 'AbortError') notify('Sound loading cancelled.');
-      else reportError(error);
     } finally {
       if (ownsBusy) {
         busy = false;
         updateTransport();
       }
     }
-  })().finally(() => { inputAudioPreparation = null; });
+  }).catch(error => {
+    if (error.name === 'AbortError') notify('Sound loading cancelled.');
+    else reportError(error);
+  }).finally(() => { inputAudioPreparation = null; });
   return inputAudioPreparation;
 }
 function unlockPendingInputAudio() {
   if (inputAudioPreparation && audio.context?.state === 'suspended') {
-    void audio.resume().catch(reportError);
+    void resumeAudio().catch(reportError);
   }
 }
 document.addEventListener('pointerdown', unlockPendingInputAudio, true);
@@ -973,7 +1043,7 @@ function handleInput(pitch, on, velocity = 90, timestamp = performance.now()) {
     return;
   }
   if (on && (!audio.context || audio.context.state === 'suspended') && (audio.soundfont !== null || audio.preview)) {
-    void audio.resume().catch(reportError);
+    void resumeAudio().catch(reportError);
   }
   const group = currentGroup();
   const result = transport.input(pitch, on, timestamp);
@@ -986,7 +1056,8 @@ function handleInput(pitch, on, velocity = 90, timestamp = performance.now()) {
   if (on) {
     $('received-note').textContent = `Received ${pitchName(pitch)} · MIDI ${pitch} · velocity ${velocity}`;
     const feedback = transport.mode === 'record' ? transport.feedback : null;
-    const expected = feedback?.expectedPitches.length ? feedback.expectedPitches : group?.pitches ?? [];
+    const hiddenTarget = memoryBarHidden(exercise, transport.waiting?.group.tick ?? transport.heardPosition());
+    const expected = hiddenTarget ? [] : feedback?.expectedPitches.length ? feedback.expectedPitches : group?.pitches ?? [];
     const shape = expected.map(p => `${pitchName(p)} (${p})`).join(' + ');
     $('input-feedback').classList.toggle('input-miss', result === false);
     if (feedback?.reason === 'hit') {
@@ -998,7 +1069,8 @@ function handleInput(pitch, on, velocity = 90, timestamp = performance.now()) {
     } else if (feedback?.reason === 'count-in') {
       $('input-feedback').textContent = 'Count-in — this press is not scored yet.';
     } else {
-      $('input-feedback').textContent = `${expected.includes(pitch) ? 'Pitch is in the target shape' : 'Different pitch'} · target ${shape || 'none'}`;
+      $('input-feedback').textContent = hiddenTarget ? 'Play by memory — target notes are hidden.' :
+        `${expected.includes(pitch) ? 'Pitch is in the target shape' : 'Different pitch'} · target ${shape || 'none'}`;
     }
   }
   if (on && !inputNotes.has(pitch)) {
@@ -1029,17 +1101,19 @@ function handleInput(pitch, on, velocity = 90, timestamp = performance.now()) {
   updatePiano();
 }
 async function ensureAudio() {
-  await libraryReady;
-  if (libraryFailure && audio.soundfont === null && !$('preview').checked) throw libraryFailure;
-  await audio.resume();
-  audio.preview = $('preview').checked;
-  if (!$('preview').checked && audio.soundfont === null) {
-    await loadLocalFont();
-  }
+  return withReadiness('audio', async () => {
+    await libraryReady;
+    if (libraryFailure && audio.soundfont === null && !$('preview').checked) throw libraryFailure;
+    await resumeAudio();
+    audio.preview = $('preview').checked;
+    if (!$('preview').checked && audio.soundfont === null) {
+      await loadLocalFont();
+    }
+  });
 }
 async function loadLocalFont() {
   if (localFontLoading) return localFontLoading;
-  const loading = performLocalFontLoad();
+  const loading = withReadiness('audio', performLocalFontLoad);
   localFontLoading = loading;
   try { return await loading; }
   finally { if (localFontLoading === loading) localFontLoading = null; }
@@ -1604,7 +1678,7 @@ async function start(mode) {
       return;
     }
     await ensureAudio();
-    if (mode === 'record') await audio.loadEncouragement();
+    if (mode === 'record') await withReadiness('audio', () => audio.loadEncouragement());
     if (request !== startRequest) return;
     busy = false;
     const bpm = Number($('bpm').value);
@@ -1775,7 +1849,8 @@ for (const id of ['practice-bar', 'practice-speed']) $(id).addEventListener('cha
     history = [];
     rebuild();
     updateProgress();
-    notify(exercise.nextSpeed != null ? `Speed ladder selected: three Record loops at ${QUALIFYING_SCORE}% or higher advance from ${exercise.practiceSpeed}% to ${exercise.nextSpeed}%. They do not need to be consecutive.` :
+    notify(exercise.memoryActive ? `Play by memory: each ${QUALIFYING_SCORE}%+ loop hides one bar; below ${QUALIFYING_SCORE}% restores one.` :
+      exercise.nextSpeed != null ? `Speed ladder selected: three Record loops at ${QUALIFYING_SCORE}% or higher advance from ${exercise.practiceSpeed}% to ${exercise.nextSpeed}%. They do not need to be consecutive.` :
       exercise.practiceOnly ? 'Practice drill selected. Scores are feedback only; return to the full pattern at normal tempo for level-up.' : `Full pattern restored. Record three loops at ${QUALIFYING_SCORE}% or higher to advance; they do not need to be consecutive.`);
   } catch (error) { reportError(error); }
 });
@@ -1879,10 +1954,12 @@ $('sf-file').addEventListener('change', async event => {
   let loaded = false;
   updateTransport();
   try {
-    notify(`Loading ${file.name} locally…`);
-    const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
-    if (String.fromCharCode(...header.slice(0, 4)) !== 'RIFF' || String.fromCharCode(...header.slice(8, 12)) !== 'sfbk') throw new Error('Choose a valid .sf2 SoundFont file.');
-    await audio.loadSoundfont(await file.arrayBuffer());
+    await withReadiness('audio', async () => {
+      notify(`Loading ${file.name} locally…`);
+      const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+      if (String.fromCharCode(...header.slice(0, 4)) !== 'RIFF' || String.fromCharCode(...header.slice(8, 12)) !== 'sfbk') throw new Error('Choose a valid .sf2 SoundFont file.');
+      await audio.loadSoundfont(await file.arrayBuffer());
+    });
     soundfontName = file.name;
     starterWarning = '';
     $('preview').checked = false;
@@ -1896,6 +1973,7 @@ $('sf-file').addEventListener('change', async event => {
 });
 $('preview').addEventListener('change', () => {
   audio.preview = $('preview').checked;
+  readiness.audio.error = null;
   $('audio-status').textContent = $('preview').checked ? 'Preview synth (not GM)' : soundfontName;
   $('audio-detail').textContent = $('preview').checked ? 'Lightweight oscillator audio · load SF2 for authentic playback' :
     audio.soundfont !== null ? 'FluidSynth / WebAssembly · General MIDI' : library.edition === 'public' ? 'Load starter sounds or your own .sf2.' : 'Local GM sound · loads on first playback';
@@ -1903,7 +1981,7 @@ $('preview').addEventListener('change', () => {
 });
 $('volume').addEventListener('input', e => audio.setVolume(Number(e.target.value) / 100));
 async function prepareMidiSounds() {
-  await audio.resume();
+  await resumeAudio();
   await libraryReady;
   if (!controller.input) { notify('MIDI access granted. Connect a device, or use the on-screen keys.'); return; }
   if (audio.soundfont === null && !audio.preview) {
@@ -1918,8 +1996,8 @@ $('connect-midi').addEventListener('click', async () => {
   busy = true;
   updateTransport();
   try {
-    await audio.resume();
-    await controller.connect();
+    await resumeAudio();
+    await withReadiness('midi', () => controller.connect());
     await prepareMidiSounds();
   }
   catch (error) { reportError(error); }
@@ -2029,19 +2107,30 @@ $('show-keys').addEventListener('change', () => {
   releaseInputs();
   $('keys-panel').hidden = !$('show-keys').checked;
 });
-const updateReadiness = () => {
-  const midi = controller.input ? 'MIDI connected' : 'No MIDI input';
-  const sound = audio.preview ? 'Preview audio' : audio.soundfont !== null ? 'SF2 ready' : 'SF2 not loaded';
-  for (const [id, ready, description] of [
-    ['audio-connection', audio.preview || audio.soundfont !== null, sound],
-    ['midi-connection', Boolean(controller.input), midi],
+function updateReadiness() {
+  const midiWaiting = !controller.navigator?.requestMIDIAccess ? 'Web MIDI unavailable — use Chrome or Edge' :
+    !controller.preferences ? 'MIDI not set up — use Connect MIDI' :
+      !controller.navigator.permissions?.query ? 'Automatic MIDI permission check unavailable — use Connect MIDI' :
+    controller.permission?.state === 'denied' ? 'MIDI blocked — allow MIDI in your browser site settings' :
+      controller.permission?.state === 'prompt' ? 'MIDI permission needed — use Connect MIDI' :
+        controller.preferences.input ? 'Waiting for remembered MIDI input — reconnect your device' : 'No MIDI input selected';
+  const midi = readiness.midi.pending ? 'Connecting MIDI…' : readiness.midi.error ? `MIDI connection failed: ${readiness.midi.error.message}` :
+    controller.input ? 'MIDI connected' : midiWaiting;
+  const sound = readiness.audio.pending ? 'Loading audio…' : readiness.audio.error ? `Audio failed: ${readiness.audio.error.message}` :
+    audio.preview ? 'Preview audio' : audio.soundfont !== null ? 'SF2 ready' : 'Audio not loaded — play a note or start playback';
+  for (const [id, ready, description, state] of [
+    ['audio-connection', audio.preview || audio.soundfont !== null, sound, readiness.audio],
+    ['midi-connection', Boolean(controller.input), midi, readiness.midi],
   ]) {
-    $(id).classList.toggle('disconnected', !ready);
+    $(id).classList.toggle('loading', state.pending > 0);
+    $(id).classList.toggle('failed', !state.pending && Boolean(state.error));
+    $(id).classList.toggle('idle', !state.pending && !state.error && !ready);
+    $(id).setAttribute('aria-busy', String(state.pending > 0));
     $(id).setAttribute('aria-label', description);
     $(id).title = description;
   }
   $('open-devices').setAttribute('aria-label', `Devices & Audio: ${midi}, ${sound}`);
-};
+}
 new MutationObserver(updateReadiness).observe($('audio-status'), { childList: true, subtree: true });
 new MutationObserver(updateReadiness).observe($('input-status'), { childList: true, subtree: true });
 document.addEventListener('keydown', e => {
@@ -2453,13 +2542,15 @@ window.addEventListener('online', () => {
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && progressAccount) void progressSync.flush();
+  if (!document.hidden) void autoReconnectMidi();
 });
+window.addEventListener('focus', () => void autoReconnectMidi());
 
 setStyle(style, { remember: false });
 libraryReady = loadLibrary();
 void libraryReady.then(restoreFolderOnVisit);
 void restoreLastPracticeStyle();
-void controller.autoReconnect().catch(reportError);
+void autoReconnectMidi();
 updateDevices();
 updateMasteryBadge();
 void initializeProgressSync();

@@ -36,6 +36,17 @@ test('piano shows first target while stopped or counting in and exact waiting St
   assert.deepEqual(pianoTargets({ target: [], groups: [] }, { mode: 'stop', tick: 0 }), []);
 });
 
+test('memory hides only target hints in hidden bars, including stopped and Step shapes', () => {
+  const memory = { ...exercise, memoryActive: true, hiddenBars: 1, bars: 2, barTicks: 192 };
+  assert.deepEqual(pianoTargets(memory, { mode: 'record', tick: 96 }), [60, 64]);
+  assert.deepEqual(pianoTargets(memory, { mode: 'record', tick: 192 }), []);
+  assert.deepEqual(pianoTargets(memory, { mode: 'step', tick: 192, waiting: { group: { tick: 192, pitches: [61] } } }), []);
+  assert.deepEqual(pianoTargets(memory, { mode: 'stop', tick: 0 }), [60, 64]);
+  assert.deepEqual(pianoTargets({ ...memory, hiddenBars: 2 }, { mode: 'stop', tick: 0 }), []);
+  assert.deepEqual(pianoTargets({ ...memory, hiddenBars: 2 }, { mode: 'record', tick: 0, countIn: true }), []);
+  assert.equal(memory.target, exercise.target, 'hidden targets remain intact for scoring and held-note feedback');
+});
+
 test('piano respects note lengths, rests, overlapping voices, and CASM retuning in Play and muted Record', () => {
   for (const mode of ['play', 'record', 'step']) {
     assert.deepEqual(pianoTargets(exercise, { mode, tick: 95 }), []);

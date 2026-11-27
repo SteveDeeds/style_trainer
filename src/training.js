@@ -382,7 +382,11 @@ export function groupNotes(notes) {
   return [...groups.values()].sort((a, b) => a.tick - b.tick);
 }
 
-export function practiceExercise(exercise, { bar = null, bpm, normalBpm, speed = 100 }) {
+export function memoryBarHidden(exercise, tick) {
+  return Boolean(exercise?.memoryActive && tick >= (exercise.bars - exercise.hiddenBars) * exercise.barTicks);
+}
+
+export function practiceExercise(exercise, { bar = null, bpm, normalBpm, speed = 100, memoryActive = false, hiddenBars = 0 }) {
   if (!Number.isFinite(bpm) || bpm < 30 || bpm > 240 || !Number.isFinite(speed) || speed < 25 || speed > 125) {
     throw new Error('Choose a tempo from 30 to 240 BPM and a practice speed from 25% to 125%.');
   }
@@ -391,10 +395,13 @@ export function practiceExercise(exercise, { bar = null, bpm, normalBpm, speed =
   }
   const playbackBpm = bpm * speed / 100;
   const practiceOnly = bar !== null || speed < 100 || bpm < normalBpm;
-  const nextSpeed = bar === null && bpm >= normalBpm ?
-    ({ 50: 75, 75: 100 }[speed] ?? (speed === 100 && exercise.level === exercise.maxLevel ? 125 : null)) : null;
+  const nextSpeed = bar === null && bpm >= normalBpm ? ({ 50: 75, 75: 100 }[speed] ?? null) : null;
   const previousSpeed = bar === null && bpm >= normalBpm ? ({ 125: 100, 100: 75, 75: 50 }[speed] ?? null) : null;
-  if (bar === null) return { ...exercise, playbackBpm, practiceOnly, practiceSpeed: speed, nextSpeed, previousSpeed };
+  const memory = memoryActive && !practiceOnly && exercise.level === exercise.maxLevel;
+  if (bar === null) return {
+    ...exercise, playbackBpm, practiceOnly, practiceSpeed: speed, nextSpeed, previousSpeed,
+    memoryActive: memory, hiddenBars: memory ? Math.min(exercise.bars, Math.max(0, hiddenBars)) : 0,
+  };
   const start = bar * exercise.barTicks;
   const end = start + exercise.barTicks;
   const slice = notes => notes.flatMap(n => {
@@ -500,6 +507,8 @@ export class Progression {
     this.level = 1;
     this.maxLevel = maxLevel;
     this.requiredStreak = requiredStreak;
+    this.memoryActive = false;
+    this.hiddenBars = 0;
     this.scores = [];
     this.qualifyingScores = [];
   }
@@ -518,11 +527,34 @@ export class Progression {
   selectLevel(level) {
     if (!Number.isInteger(level) || level < 1 || level > this.maxLevel) throw new Error('Select a level within this track’s density range.');
     this.level = level;
+    this.memoryActive = false;
+    this.hiddenBars = 0;
     this.streak = 0;
   }
   submitExercise(score, exercise) {
+    if (exercise.level === this.level && exercise.memoryActive && !exercise.practiceOnly) {
+      this.streak = 0;
+      this.memoryActive = true;
+      if (score < QUALIFYING_SCORE) {
+        this.hiddenBars = Math.max(0, exercise.hiddenBars - 1);
+        return { hiddenBars: this.hiddenBars, memoryRestored: true };
+      }
+      if (exercise.hiddenBars < exercise.bars) {
+        this.hiddenBars = exercise.hiddenBars + 1;
+        return { hiddenBars: this.hiddenBars };
+      }
+      this.hiddenBars = exercise.bars;
+      return exercise.practiceSpeed === 100 ?
+        { hiddenBars: this.hiddenBars, nextSpeed: 125, memoryMastered: true } :
+        { hiddenBars: this.hiddenBars, memoryMastered: true, bonusMemoryMastered: true };
+    }
     const nextSpeed = exercise.nextSpeed;
     if (this.submit(score, exercise.level, nextSpeed != null || !exercise.practiceOnly, nextSpeed == null)) {
+      if (nextSpeed == null && exercise.level === this.maxLevel) {
+        this.memoryActive = true;
+        this.hiddenBars = 1;
+        return { level: this.level, memoryStarted: true, hiddenBars: 1 };
+      }
       return nextSpeed != null ? { nextSpeed } : { level: this.level };
     }
     if (exercise.level === this.level && exercise.previousSpeed != null &&

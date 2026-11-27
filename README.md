@@ -154,7 +154,12 @@ visits the app reconnects automatically only if MIDI permission is already
 granted; otherwise use **Connect MIDI**. It prefers the saved port ID, or a
 unique matching name and manufacturer if the ID changed. Missing devices are
 not replaced with an unrelated controller; plugging the remembered device
-back in reconnects it. Automatic reconnection does not start audio, download
+back in reconnects it. The app also retries when MIDI permission changes or
+you return to the page, so a delayed permission grant does not require a reload.
+Gray icons explain whether setup, permission, or a remembered device is missing.
+Device preferences and permissions belong to the browser profile and exact
+site origin (including the localhost port).
+Automatic reconnection does not start audio, download
 sounds, or open a permission prompt.
 Once sounds are loaded (or Preview is explicitly enabled), MIDI notes are
 audible in every mode, including Stop. Correct and incorrect pitches both use
@@ -168,6 +173,11 @@ audio activation, click or tap the page once when prompted. Notes released
 while sounds load are not played late; notes still held begin sounding when
 ready. This does not start practice playback. Unsaved public starter sounds
 still require an explicit choice, and loading errors are shown with a retry.
+
+The speaker and keyboard icons in **Devices & Audio** are neutral before setup,
+orange with a spinning circle while audio loads or MIDI connects, and green when
+ready. Red slashed icons indicate a failed operation, not an unloaded SoundFont
+or an unselected MIDI input. Hover over an icon for its status or failure details.
 
 In **Choose your style**, selecting a library entry auditions its Main A
 section once over four bars of **C - G - Am - F**, with all parts at full
@@ -461,8 +471,15 @@ markers follow the engraved note spacing, including unequal rhythmic spacing.
   and no extra pass through the completed level. Any partial outgoing pass that
   began during that grace window is discarded. Mastering **Level 4 at 100%** saves a
   checkmark on its tile, plays an in-key trumpet-style fanfare, and starts
-  **125% bonus speed** without stopping. At 125%, qualifying loops keep
-  celebrating mastery without increasing speed further.
+  **Play by memory** without stopping, hiding the last bar first.
+  Each single loop scoring **≥80%** hides another bar; a loop **below 80%**
+  restores one bar (never more than the full pattern). Pass a loop with every
+  bar hidden to start **125% bonus speed**, still entirely by memory.
+  Bonus-memory loops use the same one-bar hide/restore rule at 125%.
+  Hidden bars show “Play by memory” instead of notation. Target piano highlights,
+  controller guidance and upcoming-shape hints are hidden for those bars;
+  held-input indicators, played-note feedback, backing and scoring remain.
+  On-screen pads remain playable with a fixed set of the pattern's pitches.
   These loops **do not need to be consecutive**: lower
   scores do not remove earned qualifying loops, and a high average alone does
   not count as three qualifying loops.
@@ -482,9 +499,9 @@ markers follow the engraved note spacing, including unequal rhythmic spacing.
   **≥80%**, not necessarily consecutively, queue the next speed with a spoken encouragement sample, keeping the same
   density level and recording continuously.
   At 100%, the three qualifying loops pass the density level; the next density
-  stays at 100%. Completing Level 4 instead moves to 125%. At manually selected
+  stays at 100%. Completing Level 4 instead starts the memory challenge. At manually selected
   125%, eligible density advances keep the selected bonus speed;
-  a three-loop average **below 60%** automatically eases the tempo one step
+  outside the memory challenge, a three-loop average **below 60%** automatically eases the tempo one step
   (**125% → 100% → 75% → 50%**) with a spoken slowdown sample. Slowdowns preserve the density
   level and never go below 50%. At exactly 60% the tempo stays unchanged.
   Single-bar drills, a lowered header BPM, and manual 25%/90% speeds remain
@@ -713,6 +730,16 @@ practiced section and instrument resumes its saved density level. Single-bar
 drills, reduced speed, and a lowered BPM can improve best-score history but
 cannot award detailed mastery. Manually selecting a higher density is eligible
 for the same advancement and mastery credit at full-pattern, normal-tempo settings.
+Previously mastered parts also enter memory practice on return. The furthest
+hidden-bar checkpoint and memory achievements are saved and synced per
+section/instrument; temporary restored bars do not erase earned checkpoints.
+Single-bar drills and reduced-speed practice leave memory progression untouched.
+
+Existing trophies remain earned. New rewards are **Off the Page** (an 80%+
+pass with hidden bars), **By Heart** (an 80%+ entirely hidden pattern),
+**Unforgettable** (the same at 125%), and **Part Specialist** (all sections of
+one Rhythm/Bass/Chord/Pad/Phrase group). **Speed Demon** now recognizes reaching
+bonus speed through memory, or an actual 140+ playback BPM score of 90%+.
 
 Mastery data is stored locally in the browser. Scores and trophies saved by an
 older version remain visible as legacy history, but are not assigned to a
@@ -861,7 +888,9 @@ to show a beat boundary, and notes sustained across barlines remain tied, withou
 adding a new attack or scoring target. Chords use their longest release to avoid
 a rest while another chord tone is still sounding; staccato applies only when
 all notes in the shape are short. Independent overlapping voices on one staff
-are still simplified into attack groups.
+are still simplified into attack groups. Bass-note tails stop at the next
+attack in notation, so overlapping MIDI releases do not create extra chord
+heads or ties into the next attack. Simultaneous source notes remain grouped.
 This display-only approximation does not change the source notes.
 **Scoring and playback
 retain the original MIDI onset times** at every density level. The current score shows the target parts,

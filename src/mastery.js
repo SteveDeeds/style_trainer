@@ -26,7 +26,43 @@ const styleIsMastered = (state, name, style) => {
 const masteredStyleCount = state => Object.entries(state.styles || {})
   .filter(([name, style]) => styleIsMastered(state, name, style)).length;
 
+const anyLeaf = (state, predicate) => Object.values(state.detailedStyles || {})
+  .some(style => Object.values(style.progress || {}).some(predicate));
+
 export const TROPHIES = [
+  {
+    id: 'memory-first',
+    title: 'Off the Page',
+    icon: '🧠',
+    category: 'Skill',
+    description: 'Score 80%+ with at least one bar played from memory.',
+    isUnlocked: state => anyLeaf(state, leaf => leaf.memoryPassed),
+  },
+  {
+    id: 'memory-master',
+    title: 'By Heart',
+    icon: '💜',
+    category: 'Skill',
+    description: 'Score 80%+ on a full pattern with every bar hidden.',
+    isUnlocked: state => anyLeaf(state, leaf => leaf.memoryMastered),
+  },
+  {
+    id: 'bonus-memory',
+    title: 'Unforgettable',
+    icon: '🚀',
+    category: 'Skill',
+    description: 'Score 80%+ entirely from memory at 125% bonus speed.',
+    isUnlocked: state => anyLeaf(state, leaf => leaf.bonusMemoryMastered),
+  },
+  {
+    id: 'part-specialist',
+    title: 'Part Specialist',
+    icon: '🎯',
+    category: 'Milestone',
+    description: 'Master every section of one style part: Rhythm, Bass, Chord, Pad or Phrase.',
+    isUnlocked: state => buildMasteryView(state).styles.some(style =>
+      Object.values(style.parts).some(part => part.mastered)),
+  },
   {
     id: 'first-loop',
     title: 'First Step',
@@ -97,7 +133,7 @@ export const TROPHIES = [
     title: 'Speed Demon',
     icon: '⚡',
     category: 'Skill',
-    description: 'Conquer the tempo ladder or score 90%+ at 140+ BPM.',
+    description: 'Reach 125% bonus speed by memory, or score 90%+ at 140+ BPM.',
     isUnlocked: (state, ctx) => Boolean(ctx?.speedLadderGraduated || state.stats?.speedLadderGraduated || (ctx?.bpm >= 140 && ctx?.score >= 90) || state.stats?.highVelocity),
   },
   {
@@ -252,8 +288,8 @@ export function leafProgress(state, context) {
   };
 }
 
-export const qualifiesForDetailedMastery = ({ completedLevel, maxLevel, nextLevel, nextSpeed }) =>
-  completedLevel >= maxLevel && nextLevel === maxLevel && (nextSpeed == null || nextSpeed === 125);
+export const qualifiesForDetailedMastery = ({ completedLevel, maxLevel, nextLevel, nextSpeed, memoryStarted = false }) =>
+  completedLevel >= maxLevel && nextLevel === maxLevel && (memoryStarted || nextSpeed == null || nextSpeed === 125);
 
 export function recordLoopToMastery(state, {
   styleName,
@@ -314,6 +350,10 @@ export function recordAdvancementToMastery(state, {
   isMastered = false,
   speedLadderGraduated = false,
   randomHarmonyQualified = false,
+  memoryBars = 0,
+  memoryPassed = false,
+  memoryMastered = false,
+  bonusMemoryMastered = false,
   score = 0,
   bpm = 96,
   ...context
@@ -338,6 +378,10 @@ export function recordAdvancementToMastery(state, {
 
   const detail = detailedLeaf(state, { styleName, ...context });
   if (detail) {
+    detail.progress.memoryBars = Math.max(detail.progress.memoryBars || 0, memoryBars);
+    detail.progress.memoryPassed = Boolean(detail.progress.memoryPassed || memoryPassed);
+    detail.progress.memoryMastered = Boolean(detail.progress.memoryMastered || memoryMastered);
+    detail.progress.bonusMemoryMastered = Boolean(detail.progress.bonusMemoryMastered || bonusMemoryMastered);
     detail.progress.highestLevel = Math.max(detail.progress.highestLevel, targetLevel);
     if (score > detail.progress.bestScore) {
       detail.progress.bestScore = Math.round(score);

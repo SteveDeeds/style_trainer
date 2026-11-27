@@ -12,6 +12,117 @@ import { MidiController } from '../src/controller.js';
 import { PianoKeyboard } from '../src/piano.js';
 import { forgetLastStyle, forgetStyleAnalysis, forgetStyleFolder, readLastStyle, readStyleFolder, saveLastStyle, saveStyleAnalysis, saveStyleFolder } from '../src/style-folder.js';
 
+export async function verifyMidiReadiness() {
+  const $ = id => document.getElementById(id);
+  const checks = [];
+  const check = (condition, message) => {
+    if (!condition) throw new Error(message);
+    checks.push(message);
+  };
+  const waitFor = async predicate => {
+    const limit = performance.now() + 5000;
+    while (!predicate()) {
+      if (performance.now() > limit) throw new Error('MIDI readiness test timed out.');
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  };
+  const original = { connect: MidiController.prototype.connect, resume: AudioEngine.prototype.resume };
+  const preview = $('preview').checked;
+  let finish;
+  let controller;
+  let saved;
+  MidiController.prototype.connect = async function() {
+    controller = this;
+    saved ??= {
+      access: this.access, input: this.input, output: this.output,
+      navigator: this.navigator, permission: this.permission, preferences: this.preferences,
+    };
+    await new Promise((resolve, reject) => { finish = { resolve, reject }; });
+    this.access = { inputs: new Map(), outputs: new Map() };
+    this.setInput('', false);
+  };
+  AudioEngine.prototype.resume = async function() {};
+  try {
+    $('stop').click();
+    $('preview').checked = true;
+    $('preview').dispatchEvent(new Event('change'));
+    $('connect-midi').click();
+    await waitFor(() => finish);
+    check($('midi-connection').classList.contains('loading') && $('midi-connection').getAttribute('aria-busy') === 'true',
+      'Pending MIDI access shows a spinner');
+    check(getComputedStyle($('midi-connection')).color === 'rgb(255, 180, 84)', 'Connecting MIDI is orange');
+    finish.reject(new Error('Test MIDI permission denied'));
+    await waitFor(() => !$('connect-midi').disabled);
+    check($('midi-connection').classList.contains('failed') && !$('midi-connection').classList.contains('loading'),
+      'MIDI permission failure is red without a spinner');
+    check(getComputedStyle($('midi-connection')).color === 'rgb(255, 137, 145)' &&
+      getComputedStyle($('midi-connection').querySelector('.connection-slash')).display !== 'none',
+    'Failed MIDI displays a red slashed icon');
+    check($('midi-connection').title.includes('Test MIDI permission denied'), 'MIDI failure details appear in the tooltip');
+    finish = null;
+    $('connect-midi').click();
+    await waitFor(() => finish);
+    check($('midi-connection').classList.contains('loading') && !$('midi-connection').classList.contains('failed'),
+      'Retry replaces MIDI failure with a spinner');
+    finish.resolve();
+    await waitFor(() => !$('connect-midi').disabled);
+    check($('midi-connection').classList.contains('idle') && !$('midi-connection').classList.contains('failed'),
+      'Granted MIDI access with no device is neutral, not a failure');
+    const input = { id: 'readiness-test', name: 'Test keyboard', state: 'connected' };
+    controller.access.inputs.set(input.id, input);
+    controller.setInput(input.id, false);
+    await waitFor(() => !$('midi-connection').classList.contains('idle'));
+    check(!$('midi-connection').classList.contains('loading') && !$('midi-connection').classList.contains('failed'),
+      'A connected MIDI input shows ready without a spinner');
+
+    MidiController.prototype.connect = original.connect;
+    controller.access = null;
+    controller.setInput('', false);
+    controller.permission = null;
+    controller.preferences = { input: { id: input.id, name: input.name, manufacturer: '' }, output: null };
+    const permission = { state: 'prompt' };
+    let requests = 0;
+    let finishReconnect;
+    controller.navigator = {
+      permissions: { query: async () => permission },
+      requestMIDIAccess: async () => {
+        requests++;
+        await new Promise(resolve => { finishReconnect = resolve; });
+        return { inputs: new Map([[input.id, input]]), outputs: new Map() };
+      },
+    };
+    window.dispatchEvent(new Event('focus'));
+    await waitFor(() => $('midi-connection').getAttribute('aria-busy') === 'false');
+    check(requests === 0 && $('midi-connection').title.includes('permission needed'),
+      'A pending permission explains why reconnection is waiting without prompting');
+    permission.state = 'granted';
+    permission.onchange();
+    await waitFor(() => requests === 1);
+    check($('midi-connection').classList.contains('loading'), 'A delayed permission grant automatically starts the reconnect spinner');
+    window.dispatchEvent(new Event('focus'));
+    check(requests === 1, 'Returning to the page does not duplicate an in-flight automatic reconnect');
+    finishReconnect();
+    await waitFor(() => controller.input?.id === input.id && $('midi-connection').getAttribute('aria-busy') === 'false');
+    check(!$('midi-connection').classList.contains('idle') && !$('midi-connection').classList.contains('failed'),
+      'Delayed permission reconnects the remembered input without clicking Connect MIDI');
+    return checks;
+  } finally {
+    if (controller) {
+      controller.navigator = saved.navigator;
+      controller.permission = saved.permission;
+      controller.preferences = saved.preferences;
+      controller.access = saved.access;
+      controller.setInput(saved.input?.id ?? '', false);
+      controller.setOutput(saved.output?.id ?? '', false);
+    }
+    MidiController.prototype.connect = original.connect;
+    AudioEngine.prototype.resume = original.resume;
+    $('preview').checked = preview;
+    $('preview').dispatchEvent(new Event('change'));
+    if ($('devices-dialog').open) $('devices-dialog').close();
+  }
+}
+
 export async function verifyMidiInputAudio({ expectSetup = false, blocked = false } = {}) {
   const $ = id => document.getElementById(id);
   const checks = [];
@@ -83,10 +194,13 @@ export async function verifyMidiInputAudio({ expectSetup = false, blocked = fals
     if (blocked) {
       check($('notice').textContent.includes('Click or tap'), 'Browser activation requirements are clearly shown');
       check(requests === 0, 'No SoundFont download starts while audio activation is blocked');
+      check($('audio-connection').classList.contains('loading'), 'Audio spinner remains visible while waiting for browser activation');
       document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
     }
     if (expectSetup) {
       await waitFor(() => $('devices-dialog').open);
+      await waitFor(() => $('audio-connection').getAttribute('aria-busy') === 'false');
+      check($('audio-connection').classList.contains('idle'), 'Waiting for an explicit sound choice is neutral, not a loading spinner or failure');
       check(requests === 0 && loads === 0, 'Unsaved public starter sounds still require an explicit choice');
       $('preview').checked = true;
       $('preview').dispatchEvent(new Event('change'));
@@ -96,9 +210,18 @@ export async function verifyMidiInputAudio({ expectSetup = false, blocked = fals
       return checks;
     }
     await waitFor(() => loads === 1);
+    check($('audio-connection').classList.contains('loading') && !$('audio-connection').classList.contains('failed'),
+      'Delayed SoundFont initialization shows loading rather than failure');
+    const spinner = getComputedStyle($('audio-connection'), '::after');
+    check(spinner.animationName === 'connection-spin' && spinner.borderTopColor === 'rgba(0, 0, 0, 0)',
+      'Loading displays an animated circular overlay');
+    check(getComputedStyle($('audio-connection')).color === 'rgb(255, 180, 84)', 'The loading icon is orange');
     check(requests === 1, 'First MIDI notes automatically request the local SoundFont exactly once');
     finishLoad();
     await waitFor(() => played.length === 1);
+    await waitFor(() => $('audio-connection').getAttribute('aria-busy') === 'false');
+    check(!$('audio-connection').classList.contains('loading') && !$('audio-connection').classList.contains('failed') &&
+      !$('audio-connection').classList.contains('idle'), 'Successful loading removes the spinner and shows ready audio');
     check(played[0].pitch === 61, 'Only the still-held note sounds after loading; released notes are not replayed');
     check($('stop').getAttribute('aria-pressed') === 'true', 'Audio preparation does not start the practice transport');
     controller.onInput(61, false);
@@ -125,15 +248,33 @@ export async function verifyMidiInputAudio({ expectSetup = false, blocked = fals
     controller.onInput(64, true, 90);
     await waitFor(() => $('notice').getAttribute('role') === 'alert');
     check($('notice').textContent.includes('Test SoundFont load failed'), 'Automatic loading errors are explicit');
+    check($('audio-connection').classList.contains('failed') && !$('audio-connection').classList.contains('loading'),
+      'Failed audio is red without a spinner');
+    check(getComputedStyle($('audio-connection')).color === 'rgb(255, 137, 145)' &&
+      getComputedStyle($('audio-connection').querySelector('.connection-slash')).display !== 'none',
+    'Failed audio displays a red slashed icon');
     controller.onInput(64, false);
     failNext = false;
     await waitFor(() => !$('load-local-font').disabled);
     controller.onInput(65, true, 90);
     await waitFor(() => loads === 4);
+    check($('audio-connection').classList.contains('loading') && !$('audio-connection').classList.contains('failed'),
+      'Retry replaces the audio failure with a loading spinner');
     finishLoad();
     await waitFor(() => played.some(note => note.pitch === 65));
+    await waitFor(() => $('audio-connection').getAttribute('aria-busy') === 'false');
+    check(!$('audio-connection').classList.contains('failed'), 'Successful retry clears the audio failure');
     check(!played.some(note => note.pitch === 64), 'Failed preparation can retry without playing an old released note');
     controller.onInput(65, false);
+    await waitFor(() => !$('load-local-font').disabled);
+    audio.soundfont = null;
+    AudioEngine.prototype.loadSoundfont = async function() {
+      throw new DOMException('Test sound loading cancelled', 'AbortError');
+    };
+    $('load-local-font').click();
+    await waitFor(() => !$('load-local-font').disabled);
+    check($('audio-connection').classList.contains('idle') && !$('audio-connection').classList.contains('failed') &&
+      !$('audio-connection').classList.contains('loading'), 'Cancelled audio loading is neutral, not a failure or lingering spinner');
     return checks;
   } finally {
     if (audio) {
@@ -390,21 +531,31 @@ export async function verifyContinuousGameplay({ preserveMastery = false } = {})
     for (let i = 0; i < 3; i++) completeLoop(true);
     check($('layers').children[3].textContent.includes('✓'), 'Mastering level 4 immediately checks its own tile');
     check($('layers').children[3].getAttribute('aria-label').includes('mastered'), 'The level 4 checkmark has an accessible mastered label');
-    check($('streak').querySelectorAll('.filled.pass').length === 3, 'Mastery celebrates with all three LEDs while bonus speed starts');
-    check(transport.exercise.practiceSpeed === 125 && transport.exercise.level === 4 && !transport.pending, 'Skipping to level 4 masters it and immediately starts bonus speed at the same density');
+    check(transport.exercise.practiceSpeed === 100 && transport.exercise.level === 4 && !transport.pending, 'Skipping to level 4 starts memory at normal speed immediately');
+    check(transport.exercise.memoryActive && transport.exercise.hiddenBars === 1, 'Memory starts with only the last bar hidden');
+    const scoreElement = document.querySelector('.notation');
+    check(scoreElement.textContent.includes('Play by memory'), 'Hidden notation is replaced by the memory message');
+    check(!scoreElement.querySelector('svg').getAttribute('aria-label').includes('Chords: ' + transport.exercise.chords.join(', ')), 'Accessible score does not list hidden chords');
     check(JSON.stringify(fanfares.at(-1)) === JSON.stringify(masteryFanfarePitches('Dm')), 'Mastery fanfare follows the selected minor key');
     check(audio.celebrationVoices.size === 8, 'Mastery plays the special brass fanfare instead of the ordinary phrase');
     const directionsBeforeBonus = directions.length;
     completeLoop(true);
-    check(transport.exercise.practiceSpeed === 125 && transport.exercise.playbackBpm === 150, 'Bonus tempo is active without an extra normal-speed pass');
+    check(transport.exercise.hiddenBars === 2 && transport.exercise.practiceSpeed === 100, 'One qualifying memory loop hides another bar, not three loops');
+    completeLoop(false);
+    check(transport.exercise.hiddenBars === 1 && !transport.pending, 'A below-80% memory loop immediately restores one bar');
+    for (let i = 0; i < 3; i++) completeLoop(true);
+    check(transport.exercise.hiddenBars === 4 && transport.exercise.practiceSpeed === 100, 'All bars hide before bonus speed starts');
+    check(scoreElement.querySelectorAll('.vf-notehead').length === 0, 'Fully hidden score contains no target noteheads');
+    check(scoreElement.textContent.match(/Play by memory/g)?.length === 4, 'Each hidden bar has its own memory message');
+    completeLoop(true);
+    check(transport.exercise.practiceSpeed === 125 && transport.exercise.playbackBpm === 150 && transport.exercise.hiddenBars === 4, 'Passing a fully hidden loop immediately starts bonus memory');
     check(transport.mode === 'record' && directions.length === directionsBeforeBonus, 'Bonus transition continues recording without replacing the fanfare with an ordinary tempo cue');
-    check($('streak').querySelectorAll('.filled.pass').length === 1, 'The first bonus loop shows a fresh LED count');
+    check($('streak').querySelectorAll('i').length === 1, 'Memory uses a single qualifying-loop indicator');
     for (let i = 0; i < 2; i++) completeLoop(true);
     check(transport.exercise.practiceSpeed === 125 && !transport.pending && transport.mode === 'record', 'Further mastery continues looping at the 125% cap');
-    for (let i = 0; i < 3; i++) completeLoop(false);
-    check(transport.pending?.practiceSpeed === 100, 'Struggling at bonus speed queues a slowdown to 100%');
     completeLoop(false);
-    check(transport.exercise.practiceSpeed === 100 && $('layers').children[3].textContent.includes('✓'), 'Slowing from bonus speed preserves the level 4 checkmark');
+    check(transport.exercise.hiddenBars === 3 && transport.exercise.practiceSpeed === 125, 'Bonus failure restores one bar instead of changing speed');
+    check($('layers').children[3].textContent.includes('✓'), 'Restoring a memory bar preserves the level 4 checkmark');
     $('stop').click();
     check(audio.celebrationVoices.size === 0, 'Explicit Stop cancels all remaining mastery sounds');
     const beforeDrill = encouragements.length;
@@ -1086,8 +1237,8 @@ export async function verifyHeaderConnections() {
     $('preview').checked = value;
     $('preview').dispatchEvent(new Event('change'));
   };
-  const unavailable = id => $(id).classList.contains('disconnected') &&
-    getComputedStyle($(id).querySelector('.connection-slash')).display !== 'none';
+  const idle = id => $(id).classList.contains('idle') &&
+    getComputedStyle($(id).querySelector('.connection-slash')).display === 'none';
   try {
     $('stop').click();
     check($('open-mastery').textContent === 'Mastery' && $('open-style').textContent === 'style',
@@ -1097,17 +1248,14 @@ export async function verifyHeaderConnections() {
     controller.onChange();
     setPreview(false);
     await tick();
-    check(unavailable('audio-connection') && unavailable('midi-connection'), 'Unavailable audio and MIDI have visible slashes');
-    const [red, green, blue] = getComputedStyle($('audio-connection')).color.match(/\d+/g).map(Number);
-    check(red > green && red > blue, 'Unavailable icons are red');
-    check(getComputedStyle($('midi-connection').querySelector('.piano-black-keys rect')).fill ===
-      getComputedStyle($('midi-connection')).color, 'Disconnected piano raised keys are red');
+    check(idle('audio-connection') && idle('midi-connection'), 'Unloaded audio and unselected MIDI are neutral without failure slashes');
+    check(getComputedStyle($('audio-connection')).color === 'rgb(178, 194, 206)', 'Idle icons use a neutral color');
     check(getComputedStyle($('midi-connection').querySelector('.piano-outline rect')).fill === 'none',
       'Piano natural-key areas are transparent');
     audio.soundfont = 1;
     setPreview(false);
     await tick();
-    check(!$('audio-connection').classList.contains('disconnected') &&
+    check(!$('audio-connection').classList.contains('idle') &&
       getComputedStyle($('audio-connection').querySelector('.connection-slash')).display === 'none',
     'Loaded SoundFont shows an unslashed speaker');
     audio.soundfont = null;
@@ -1115,8 +1263,8 @@ export async function verifyHeaderConnections() {
     controller.input = { id: 'header-test-midi', name: 'Test keyboard' };
     controller.onChange();
     await tick();
-    check(!$('audio-connection').classList.contains('disconnected') &&
-      !$('midi-connection').classList.contains('disconnected'), 'Preview and MIDI input show available connection icons');
+    check(!$('audio-connection').classList.contains('idle') &&
+      !$('midi-connection').classList.contains('idle'), 'Preview and MIDI input show available connection icons');
     const keyColor = getComputedStyle($('midi-connection').querySelector('.piano-black-keys rect')).fill;
     check(keyColor.match(/\d+/g).map(Number).every(channel => channel < 50), 'Connected piano raised keys are black');
     check($('open-devices').getAttribute('aria-label').includes('Preview audio') &&
@@ -1124,7 +1272,7 @@ export async function verifyHeaderConnections() {
     controller.input = null;
     controller.onChange();
     await tick();
-    check(unavailable('midi-connection'), 'Disconnected MIDI returns to the slashed keyboard');
+    check(idle('midi-connection'), 'Disconnected MIDI returns to a neutral keyboard');
     $('open-mastery').click();
     $('help').click();
     $('help-dialog').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -1167,7 +1315,7 @@ export async function verifyPublicUI() {
   check($('stop').getAttribute('aria-pressed') === 'true', 'Stop cancels deferred transport start');
   $('play').click();
   await waitFor(() => $('play').getAttribute('aria-pressed') === 'true');
-  check(!$('audio-connection').classList.contains('disconnected') &&
+  check(!$('audio-connection').classList.contains('idle') && !$('audio-connection').classList.contains('failed') &&
     $('audio-connection').getAttribute('aria-label').includes('Preview'), 'Explicit Preview plays with honest readiness');
   $('stop').click();
   $('preview').checked = false;
@@ -1211,6 +1359,22 @@ export async function verifyNotationLayout() {
       check(Math.abs(head.x - notation.positionX(notation.positions[0], .5)) < 2, 'Wrong-note head follows the playhead timing map');
       notation.clearFeedback();
       check(notation.feedbackMarks.length === 0, 'Wrong-note overlay clears');
+      for (const hiddenBars of [...new Set([1, bars])]) {
+        const memory = { ...exercise, memoryActive: true, hiddenBars };
+        notation.render(memory, 'C');
+        check(host.textContent.match(/Play by memory/g)?.length === hiddenBars, 'Each hidden bar replaces its notation with a memory message');
+        check(notation.feedbackEntries.every(entry => entry.bar < bars - hiddenBars), 'Hidden bars have no target-note entries or audition buttons');
+        const tick = (bars - 1) * exercise.barTicks;
+        const played = exercise.target.find(note => note.tick >= tick);
+        notation.feedback(played.pitch, played.tick, true);
+        check(notation.feedbackMarks.length === 1, 'Correct played-note feedback remains visible in hidden bars');
+        notation.feedback(61, tick, false);
+        check(notation.feedbackMarks.length === 2, 'Incorrect played-note feedback remains visible in hidden bars');
+        notation.update(tick, exercise.barTicks);
+        check(Number(notation.cursor.getAttribute('y')) === notation.positions[bars - 1].y, 'Memory playhead follows the hidden bar');
+        notation.clearFeedback();
+        if (hiddenBars === bars) check(host.querySelectorAll('.vf-notehead').length === 0, 'Entire memory pattern has no target noteheads after feedback clears');
+      }
     }
     return checks;
   } finally {

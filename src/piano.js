@@ -1,4 +1,4 @@
-import { pitchName } from './training.js';
+import { memoryBarHidden, pitchName } from './training.js';
 
 export function pianoKeys() {
   let white = 0;
@@ -13,6 +13,9 @@ export function pianoKeys() {
 
 export function pianoTargets(exercise, { mode, tick, waiting = null, countIn = false }) {
   if (!exercise) return [];
+  const targetTick = mode === 'step' && waiting ? waiting.group.tick :
+    mode === 'stop' || countIn ? exercise.groups[0]?.tick ?? 0 : tick;
+  if (memoryBarHidden(exercise, targetTick)) return [];
   if (mode === 'step' && waiting) return waiting.group.pitches;
   if (mode === 'stop' || countIn) return exercise.groups[0]?.pitches ?? [];
   const pitches = [];

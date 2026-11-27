@@ -87,6 +87,21 @@ test('cloud data never imports a live streak or invents a flawless score on a hi
   assert.equal(parseProgress(progressPayload(merged)).stats.consecutiveOver80, 0);
 });
 
+test('memory checkpoints and trophies merge without inventing bonus completion on older saves', () => {
+  const a = achieved(4), b = achieved(4);
+  recordAdvancementToMastery(a, { ...context, newLevel: 4, memoryBars: 2, memoryPassed: true });
+  recordAdvancementToMastery(b, { ...context, newLevel: 4, memoryBars: 4, memoryMastered: true });
+  const saved = parseProgress(progressPayload(mergeProgress(a, b)));
+  const progress = saved.detailedStyles.Test.progress[leafKey(leaf)];
+  assert.equal(progress.memoryBars, 4);
+  assert.equal(progress.memoryPassed, true);
+  assert.equal(progress.memoryMastered, true);
+  assert.equal(progress.bonusMemoryMastered, false);
+  assert.ok(saved.trophies['memory-first']);
+  assert.ok(saved.trophies['memory-master']);
+  assert.equal(saved.trophies['bonus-memory'], undefined);
+});
+
 test('malformed and oversized cloud saves are rejected, including UTF-8 byte limits', () => {
   assert.throws(() => parseProgress('{"version":3}'), /version/);
   assert.throws(() => parseProgress('{"version":2,"styles":{"__proto__":{}}}'), /key/);

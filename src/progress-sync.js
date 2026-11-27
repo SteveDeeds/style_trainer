@@ -34,6 +34,10 @@ const progress = value => ({
   highestLevel: number(value.highestLevel),
   mastered: flag(value.mastered),
   has100: flag(value.has100),
+  memoryBars: number(value.memoryBars),
+  memoryPassed: flag(value.memoryPassed),
+  memoryMastered: flag(value.memoryMastered),
+  bonusMemoryMastered: flag(value.bonusMemoryMastered),
 });
 
 export function readProgress(value) {
@@ -122,6 +126,10 @@ export function mergeProgress(local, remote) {
       progress: union(x.progress, y.progress, (u, v) => ({
         ...best(u, v), highestLevel: Math.max(u.highestLevel, v.highestLevel),
         mastered: u.mastered || v.mastered, has100: u.has100 || v.has100,
+        memoryBars: Math.max(u.memoryBars, v.memoryBars),
+        memoryPassed: u.memoryPassed || v.memoryPassed,
+        memoryMastered: u.memoryMastered || v.memoryMastered,
+        bonusMemoryMastered: u.bonusMemoryMastered || v.bonusMemoryMastered,
       })),
     })),
     legacyStyles: union(a.legacyStyles, b.legacyStyles, (x, y) => x || y),

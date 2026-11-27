@@ -513,7 +513,7 @@ test('progression counts qualifying loops separately from the recent average and
   progression.selectLevel(4); // resets streak
   progression.submitExercise(90, top);
   progression.submitExercise(90, top);
-  assert.deepEqual(progression.submitExercise(90, top), { nextSpeed: 125 });
+  assert.deepEqual(progression.submitExercise(90, top), { level: 4, memoryStarted: true, hiddenBars: 1 });
   assert.equal(progression.level, 4);
 });
 test('track focus reduces only the selected track and keeps other same-part tracks as backing', () => {
@@ -564,6 +564,12 @@ test('dense bass engraving measures simplified notes and preserves source attack
   const onsets = exercise.groups.filter(group => group.tick >= exercise.barTicks && group.tick < exercise.barTicks * 2);
   assert.ok(tickables.length >= onsets.length);
   assert.ok(bars[1].parts[0].entries.every(entry => entry.sources.length > 0));
+  for (const bar of bars) {
+    for (const entry of bar.parts[0].entries) {
+      assert.equal(entry.sources.length, 1);
+      assert.deepEqual(entry.pitches, [writtenPitch(entry.sources[0])]);
+    }
+  }
 });
 function rhythmExercise(notes, meter = { numerator: 4, denominator: 4 }, bars = 1) {
   const ppq = 480;
@@ -698,6 +704,21 @@ test('notation ties only held common notes across a new chord attack', () => {
   assert.deepEqual(notationTieIndices(first, second), { first_indices: [0], last_indices: [0] });
   assert.deepEqual(second.sources, [exercise.target[2], exercise.target[0]]);
   assert.equal(bars[1].parts[0].ties.length, 0);
+});
+test('overlapping bass tails never become chord heads or ties across new attacks', () => {
+  const exercise = rhythmExercise([[0, 2400, 36], [240, 2400, 38], [480, 2400, 38], [1920, 120, 40]], undefined, 2);
+  const before = structuredClone(exercise);
+  const definition = notationStaves(exercise.target)[0];
+  const bars = prepareNotationBars(exercise, [definition], 'C');
+  const entries = bars.flatMap(bar => bar.parts[0].entries);
+  assert.ok(entries.every(entry => entry.sources.length === 1 && entry.pitches.length === 1));
+  const attacks = entries.filter(entry => !entry.continuation);
+  assert.deepEqual(attacks.map(entry => entry.sources[0]), exercise.target);
+  for (let i = 1; i < attacks.length; i++) {
+    assert.equal(notationTieIndices(attacks[i - 1], attacks[i]), null);
+  }
+  assert.equal(notationTieIndices(bars[0].parts[0].entries.at(-1), bars[1].parts[0].entries[0]), null);
+  assert.deepEqual(exercise, before);
 });
 test('all planned measures fill exactly in simple and compound meters', () => {
   for (const meter of [{ numerator: 4, denominator: 4 }, { numerator: 6, denominator: 8 }]) {

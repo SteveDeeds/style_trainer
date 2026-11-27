@@ -23,8 +23,8 @@ export function preferredMidiPort(ports) {
 }
 
 export class MidiController {
-  constructor(onInput, onChange, onError, { storage, navigator = globalThis.navigator } = {}) {
-    Object.assign(this, { onInput, onChange, onError });
+  constructor(onInput, onChange, onError, { storage, navigator = globalThis.navigator, onPermissionChange } = {}) {
+    Object.assign(this, { onInput, onChange, onError, onPermissionChange });
     this.storage = storage;
     this.navigator = navigator;
     this.lit = new Set();
@@ -54,8 +54,11 @@ export class MidiController {
   async autoReconnect() {
     if (!this.preferences || !this.navigator?.requestMIDIAccess || !this.navigator.permissions?.query) return false;
     try {
-      const permission = await this.navigator.permissions.query({ name: 'midi', sysex: false });
-      if (permission.state !== 'granted' || this.access) return false;
+      if (!this.permission) {
+        this.permission = await this.navigator.permissions.query({ name: 'midi', sysex: false });
+        this.permission.onchange = () => this.onPermissionChange?.();
+      }
+      if (this.permission.state !== 'granted' || this.access) return false;
       await this.connect();
       return true;
     } catch (error) {

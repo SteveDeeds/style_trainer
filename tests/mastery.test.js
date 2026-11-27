@@ -136,6 +136,40 @@ test('skipping directly to level 4 earns and saves the same detailed mastery aft
   }
 });
 
+test('memory trophies require actual memory passes, survive reloads, and preserve density mastery', () => {
+  const state = initialMasteryState();
+  const leaf = catalog.leaves[0];
+  registerStyleCatalog(state, catalog);
+  let result = recordAdvancementToMastery(state, {
+    ...contextFor(leaf), newLevel: 4, isMastered: true, memoryBars: 1,
+  });
+  assert.ok(!result.unlocked.some(trophy => trophy.id.startsWith('memory-') || trophy.id === 'bonus-memory'));
+  result = recordAdvancementToMastery(state, {
+    ...contextFor(leaf), newLevel: 4, memoryBars: 2, memoryPassed: true,
+  });
+  assert.ok(result.unlocked.some(trophy => trophy.id === 'memory-first'));
+  assert.ok(!state.trophies['memory-master']);
+  recordAdvancementToMastery(state, {
+    ...contextFor(leaf), newLevel: 4, memoryBars: 4, memoryMastered: true,
+  });
+  assert.ok(state.trophies['memory-master']);
+  assert.ok(!state.trophies['bonus-memory']);
+  result = recordAdvancementToMastery(state, {
+    ...contextFor(leaf), newLevel: 4, memoryBars: 4, memoryMastered: true, bonusMemoryMastered: true,
+  });
+  assert.ok(result.unlocked.some(trophy => trophy.id === 'bonus-memory'));
+  let saved;
+  const storage = { setItem: (key, value) => { saved = value; }, getItem: () => saved };
+  saveMastery(state, storage);
+  const reloaded = loadMastery(storage);
+  const progress = reloaded.detailedStyles[catalog.styleName].progress[leafKey(leaf)];
+  assert.equal(progress.mastered, true);
+  assert.equal(progress.memoryBars, 4);
+  assert.equal(progress.memoryMastered, true);
+  assert.equal(progress.bonusMemoryMastered, true);
+  assert.ok(reloaded.trophies['bonus-memory']);
+});
+
 test('v1 mastery migrates as legacy history without inventing detailed completion', () => {
   const legacy = {
     styles: {

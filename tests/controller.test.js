@@ -104,6 +104,26 @@ test('permission prompt and denied states never request MIDI automatically', asy
   }
 });
 
+test('a delayed permission grant allows automatic reconnection without another permission query', async () => {
+  const first = harness();
+  await first.controller.connect();
+  const next = harness({ storage: first.storage, permission: 'prompt' });
+  let changes = 0;
+  next.controller.onPermissionChange = () => { changes++; };
+  assert.equal(await next.controller.autoReconnect(), false);
+  assert.equal(next.requests.length, 0);
+  next.controller.permission.state = 'granted';
+  next.controller.permission.onchange();
+  assert.equal(changes, 1);
+  next.navigator.permissions.query = () => { throw new Error('Permission should already be watched'); };
+  assert.equal(await next.controller.autoReconnect(), true);
+  assert.equal(next.controller.input.id, 'input');
+  assert.equal(next.controller.output.id, 'output');
+  assert.equal(next.requests.length, 1);
+  next.access.onstatechange();
+  assert.equal(next.requests.length, 1, 'a restored connection does not request access again');
+});
+
 test('unsupported permission queries and permission failures leave manual connection available', async () => {
   const first = harness();
   await first.controller.connect();

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { AudioEngine } from '../src/audio.js';
 import { assetUrl, ENCOURAGEMENT_SAMPLES } from '../src/assets.js';
 import { readdir, readFile } from 'node:fs/promises';
-import { masteryFanfarePitches, practiceExercise, Progression } from '../src/training.js';
+import { masteryFanfarePitches, memoryBarHidden, practiceExercise, Progression } from '../src/training.js';
 import { Transport } from '../src/transport.js';
 
 const pattern = (level = 1) => ({
@@ -72,21 +72,25 @@ test('manual resets and automatic slowdowns clear qualifying progress for the ch
   assert.equal(progression.qualifyingScores.length, 0);
 });
 
-test('mastering the top density at normal speed advances to the 125% bonus without raising density', () => {
+test('mastering the top density starts memory before bonus speed without raising density', () => {
   const progression = new Progression(4);
   progression.selectLevel(4);
   const exercise = exerciseAt(100, 4);
-  assert.equal(exercise.nextSpeed, 125);
+  assert.equal(exercise.nextSpeed, null);
   for (const score of [80, 70, 90, 79.99]) assert.equal(progression.submitExercise(score, exercise), null);
-  assert.deepEqual(progression.submitExercise(80, exercise), { nextSpeed: 125 });
+  assert.deepEqual(progression.submitExercise(80, exercise), { level: 4, memoryStarted: true, hiddenBars: 1 });
   assert.equal(progression.level, 4);
   assert.equal(progression.streak, 0);
-  const bonus = exerciseAt(125, 4);
+  const memory = practiceExercise(pattern(4), {
+    bpm: 120, normalBpm: 120, memoryActive: true, hiddenBars: 1,
+  });
+  assert.deepEqual(progression.submitExercise(80, memory), { hiddenBars: 1, nextSpeed: 125, memoryMastered: true });
+  const bonus = practiceExercise(pattern(4), {
+    bpm: 120, normalBpm: 120, speed: 125, memoryActive: true, hiddenBars: 1,
+  });
   assert.equal(bonus.nextSpeed, null);
   for (let set = 0; set < 2; set++) {
-    assert.equal(progression.submitExercise(80, bonus), null);
-    assert.equal(progression.submitExercise(80, bonus), null);
-    assert.deepEqual(progression.submitExercise(80, bonus), { level: 4 });
+    assert.deepEqual(progression.submitExercise(80, bonus), { hiddenBars: 1, memoryMastered: true, bonusMemoryMastered: true });
   }
 });
 
@@ -104,7 +108,8 @@ test('125% is freely available at every density, capped, and can slow to 100%', 
     assert.equal(progression.level, level);
     assert.equal(progression.submitExercise(80, bonus), null);
     assert.equal(progression.submitExercise(80, bonus), null);
-    assert.deepEqual(progression.submitExercise(80, bonus), { level: Math.min(4, level + 1) });
+    assert.deepEqual(progression.submitExercise(80, bonus), level === 4 ?
+      { level: 4, memoryStarted: true, hiddenBars: 1 } : { level: level + 1 });
   }
   assert.throws(() => exerciseAt(126), /25% to 125%/);
   for (const options of [{ bar: 0 }, { bpm: 80 }]) {
@@ -112,6 +117,33 @@ test('125% is freely available at every density, capped, and can slow to 100%', 
     assert.equal(exercise.practiceOnly, true);
     assert.equal(exercise.nextSpeed, null);
     assert.equal(exercise.previousSpeed, null);
+  }
+});
+
+test('memory hides bars last-first, restores one below 80%, and requires a fully hidden pass for bonus', () => {
+  const progression = new Progression(4);
+  progression.selectLevel(4);
+  const full = { ...pattern(4), bars: 4, durationTicks: 7680 };
+  const memory = (hiddenBars, speed = 100, options = {}) => practiceExercise(full, {
+    bpm: 120, normalBpm: 120, memoryActive: true, hiddenBars, speed, ...options,
+  });
+  assert.equal(memoryBarHidden(memory(1), 5759), false);
+  assert.equal(memoryBarHidden(memory(1), 5760), true);
+  for (const hiddenBars of [1, 2, 3]) {
+    assert.deepEqual(progression.submitExercise(80, memory(hiddenBars)), { hiddenBars: hiddenBars + 1 });
+  }
+  assert.deepEqual(progression.submitExercise(79.99, memory(4)), { hiddenBars: 3, memoryRestored: true });
+  assert.deepEqual(progression.submitExercise(80, memory(3)), { hiddenBars: 4 });
+  assert.deepEqual(progression.submitExercise(80, memory(4)), { hiddenBars: 4, nextSpeed: 125, memoryMastered: true });
+  assert.deepEqual(progression.submitExercise(0, memory(4, 125)), { hiddenBars: 3, memoryRestored: true });
+  assert.deepEqual(progression.submitExercise(80, memory(3, 125)), { hiddenBars: 4 });
+  assert.deepEqual(progression.submitExercise(80, memory(4, 125)), { hiddenBars: 4, memoryMastered: true, bonusMemoryMastered: true });
+  assert.deepEqual(progression.submitExercise(0, memory(0)), { hiddenBars: 0, memoryRestored: true });
+  assert.deepEqual(progression.submitExercise(80, memory(0)), { hiddenBars: 1 });
+  for (const options of [{ bar: 0 }, { bpm: 80 }, { speed: 90 }]) {
+    const drill = memory(4, 100, options);
+    assert.ok(!drill.memoryActive);
+    assert.equal(progression.submitExercise(100, drill), null);
   }
 });
 

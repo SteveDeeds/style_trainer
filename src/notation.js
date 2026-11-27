@@ -1,5 +1,6 @@
 import { Renderer, Stave, StaveNote, Voice, Formatter, Accidental, Annotation, Articulation, Dot, StaveConnector, StaveTie, Barline } from 'vexflow';
 import { drumNotation } from './drum-notation.js';
+import { memoryBarHidden } from './training.js';
 
 const sharpNames = ['c', 'c#', 'd', 'd#', 'e', 'f', 'f#', 'g', 'g#', 'a', 'a#', 'b'];
 const flatNames = ['c', 'db', 'd', 'eb', 'e', 'f', 'gb', 'g', 'ab', 'a', 'bb', 'b'];
@@ -52,7 +53,8 @@ export function planNotationRhythm(exercise, definition) {
     if (cursor < unit) spans.push({ unit: cursor, size: unit - cursor, sources: [] });
     const sources = [...events.get(unit)];
     for (const earlier of attacks.filter(attack => attack < unit)) {
-      sources.push(...events.get(earlier).filter(note => note.tick + note.duration > unit * unitTicks));
+      sources.push(...events.get(earlier).filter(note =>
+        note.part !== 'bass' && note.tick + note.duration > unit * unitTicks));
     }
     const next = attacks[index + 1] ?? totalUnits;
     const available = next - unit;
@@ -212,6 +214,7 @@ export class Notation {
       const x = 12 + column * staveWidth;
       const y = row * rowHeight + 28;
       const first = column === 0;
+      const hidden = memoryBarHidden(exercise, bar * exercise.barTicks);
       const staves = [];
       const { parts, formatter } = bars[bar];
       const voices = parts.map(part => part.voice);
@@ -225,17 +228,18 @@ export class Notation {
           if (clef !== 'percussion' && key !== 'Unknown') stave.addKeySignature(key);
           stave.addTimeSignature(`${exercise.meter.numerator}/${exercise.meter.denominator}`);
         } else stave.setBegBarType(Barline.type.NONE);
-        stave.setContext(context).draw();
+        stave.setContext(context);
+        if (!hidden) stave.draw();
         staves.push(stave);
       }
       const noteStartX = Math.max(...staves.map(stave => stave.getNoteStartX()));
       staves.forEach(stave => stave.setNoteStartX(noteStartX));
       formatter.format(voices, staves[0].getNoteEndX() - noteStartX - 14);
-      voices.forEach((voice, i) => voice.draw(context, staves[i]));
-      parts.forEach((part, i) => part.entries.forEach(entry => this.feedbackEntries.push({
+      if (!hidden) voices.forEach((voice, i) => voice.draw(context, staves[i]));
+      if (!hidden) parts.forEach((part, i) => part.entries.forEach(entry => this.feedbackEntries.push({
         ...entry, stave: staves[i], definition: staffDefinitions[i], bar,
       })));
-      if (bar > 0) parts.forEach((part, i) => {
+      if (!hidden && bar > 0 && !memoryBarHidden(exercise, (bar - 1) * exercise.barTicks)) parts.forEach((part, i) => {
         const entry = part.entries[0];
         const previous = bars[bar - 1].parts[i].entries.at(-1);
         const indices = notationTieIndices(previous, entry);
@@ -247,8 +251,11 @@ export class Notation {
           first_note: previous.note, last_note: entry.note, ...indices,
         }));
       });
-      allTies.forEach(tie => tie.setContext(context).draw());
-      if (first && staves.length > 1) new StaveConnector(staves[0], staves.at(-1)).setType(StaveConnector.type.BRACKET).setContext(context).draw();
+      if (!hidden) allTies.forEach(tie => tie.setContext(context).draw());
+      if (!hidden && first && staves.length > 1) new StaveConnector(staves[0], staves.at(-1)).setType(StaveConnector.type.BRACKET).setContext(context).draw();
+      if (hidden) {
+        context.fillText('Play by memory', x + staveWidth / 2 - 44, y + 48);
+      }
       context.fillText(String(exercise.sourceBar ?? bar + 1).padStart(2, '0'), x + 4, y - 10);
       const anchors = new Map();
       voices.forEach(voice => {
@@ -262,7 +269,7 @@ export class Notation {
       });
       anchors.set(1, staves[0].getNoteEndX());
       this.positions.push({
-        anchors: [...anchors].sort(([a], [b]) => a - b),
+        anchors: hidden ? [[0, x + 24], [1, x + staveWidth - 24]] : [...anchors].sort(([a], [b]) => a - b),
         y: y + 4, height: staffDefinitions.length * 112 - 18, staves, definitions: staffDefinitions,
       });
     }
@@ -295,7 +302,7 @@ export class Notation {
       });
     }
     svg.setAttribute('role', 'img');
-    svg.setAttribute('aria-label', `${exercise.bars} bars of target notation, ${exercise.meter.numerator}/${exercise.meter.denominator}. Chords: ${exercise.chords.filter(Boolean).join(', ')}.${hasBass ? ' Bass guitar is written one octave higher; the bass clef 8 below indicates sounding one octave lower.' : ''}`);
+    svg.setAttribute('aria-label', `${exercise.bars} bars, ${exercise.hiddenBars || 0} to play by memory, ${exercise.meter.numerator}/${exercise.meter.denominator}. Chords: ${exercise.chords.filter((chord, bar) => chord && !memoryBarHidden(exercise, bar * exercise.barTicks)).join(', ')}.${hasBass ? ' Bass guitar is written one octave higher; the bass clef 8 below indicates sounding one octave lower.' : ''}`);
     this.cursor = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
     this.cursor.setAttribute('width', '3');
     this.cursor.setAttribute('fill', '#00a88d');
@@ -303,7 +310,7 @@ export class Notation {
     this.cursor.style.pointerEvents = 'none';
     svg.append(this.cursor);
     this.update(0);
-    const drumPitches = [...new Set(exercise.target.filter(source => source.part === 'drums').map(source => source.pitch))].sort((a, b) => a - b);
+    const drumPitches = [...new Set(exercise.target.filter(source => source.part === 'drums' && !memoryBarHidden(exercise, source.tick)).map(source => source.pitch))].sort((a, b) => a - b);
     if (drumPitches.length) this.renderDrumKey(drumPitches);
   }
   renderDrumKey(pitches) {
@@ -352,7 +359,7 @@ export class Notation {
   }
   feedback(pitch, tick, correct, credit = 1) {
     if (!this.positions?.length || !this.exercise) return;
-    if (correct) {
+    if (correct && !memoryBarHidden(this.exercise, tick)) {
       const entries = this.feedbackEntries.filter(entry => entry.sources.some(source =>
         source.pitch === pitch && Math.abs(source.tick - tick) < 1e-5));
       for (const entry of entries) {
@@ -389,11 +396,12 @@ export class Notation {
     new Formatter().joinVoices([voice]).format([voice], 50);
     const tickContext = note.getTickContext();
     tickContext.setX(tickContext.getX() + x - note.getNoteHeadBeginX());
-    note.setStyle({ fillStyle: '#ce3030', strokeStyle: '#ce3030' });
+    const color = correct ? credit === .5 ? '#2479c9' : '#008d42' : '#ce3030';
+    note.setStyle({ fillStyle: color, strokeStyle: color });
     note.setContext(this.context).draw();
     const element = note.getSVGElement();
     if (element) {
-      element.setAttribute('aria-label', `Incorrect MIDI note ${pitch}`);
+      element.setAttribute('aria-label', `${correct ? 'Correct' : 'Incorrect'} MIDI note ${pitch}`);
       this.feedbackMarks.push(element);
     }
   }

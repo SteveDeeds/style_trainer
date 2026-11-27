@@ -56,11 +56,22 @@ input[type=number] {
   display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
 }
 .connection-icons { display: inline-flex; align-items: center; gap: 5px; }
-.connection-icon { display: inline-flex; color: #aee6d7; }
-.connection-icon.disconnected { color: #ff8991; }
-.connection-icon:not(.disconnected) .connection-slash { display: none; }
+.connection-icon { position: relative; display: inline-flex; color: #aee6d7; }
+.connection-icon.idle { color: #b2c2ce; }
+.connection-icon.loading { color: #ffb454; }
+.connection-icon.failed { color: #ff8991; }
+.connection-icon:not(.failed) .connection-slash { display: none; }
+.connection-icon.loading::after {
+  content: ""; position: absolute; inset: -3px; border: 2px solid currentColor;
+  border-top-color: transparent; border-radius: 50%; pointer-events: none;
+  animation: connection-spin .8s linear infinite;
+}
+@keyframes connection-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .connection-icon.loading::after { animation-duration: 2s; }
+}
 .piano-black-keys { fill: #101b2c; }
-.connection-icon.disconnected .piano-black-keys { fill: currentColor; }
+.connection-icon.failed .piano-black-keys { fill: currentColor; }
 main { max-width: 1360px; margin: auto; padding: 8px 20px 110px; }
 .style-strip {
   display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px;
