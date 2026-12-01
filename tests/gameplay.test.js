@@ -268,7 +268,7 @@ for (const [from, to] of [[75, 100], [100, 75], [75, 50]]) {
   });
 }
 
-test('density progression waits for the next existing bar downbeat after the scoring grace window', () => {
+test('density progression inserts a click-only bar after the scoring grace window', () => {
   for (const latency of [0, 80, 400]) {
     const h = harness();
     const progression = new Progression(4);
@@ -295,22 +295,24 @@ test('density progression waits for the next existing bar downbeat after the sco
       assert.equal(changes, 1);
       assert.equal(h.transport.exercise.level, 1, 'outgoing backing continues until the next downbeat');
       assert.equal(h.transport.pending.level, 2);
-      assert.equal(h.transport.pendingStart, 10000, 'grace and latency do not shift the beat grid');
+      assert.equal(h.transport.countInStart, 10000, 'grace and latency do not shift the beat grid');
+      assert.equal(h.transport.pendingStart, 12000, 'a full click-only bar precedes the new pattern');
       const score = h.transport.scores.get(h.transport.pendingCycle);
       assert.equal(score.expected[0].hit, false, 'partial outgoing pass does not earn new-level credit');
       assert.equal(h.transport.input(60, true, score.startTime - 50 + latency), true);
-      h.advance(10000);
+      for (const time of [10000, 10500, 11000, 11500]) h.advance(time);
+      h.advance(12000);
       assert.equal(h.transport.exercise.level, 2);
       assert.equal(h.transport.position, 0, 'new density starts with its full pattern');
       assert.equal(h.transport.pending, null);
       assert.equal(progression.streak, 0);
       assert.equal(h.transport.scores.get(h.transport.cycle), score);
-      assert.equal(score.startTime, 10000);
+      assert.equal(score.startTime, 12000);
       assert.equal(score.expected[0].hit, true, 'incoming early downbeat credit survives activation');
       h.advance(score.endTime);
       h.advance(score.endTime + 125 + latency + 1);
       assert.equal(progression.streak, 1);
-      assert.equal(h.beats.filter(beat => beat.countIn).length, countInBeats, 'no additional count-in');
+      assert.equal(h.beats.filter(beat => beat.countIn).length, countInBeats + 4, 'one additional click-only bar');
       assert.equal(h.transport.mode, 'record');
     } finally { h.transport.stop(); }
   }
@@ -342,10 +344,10 @@ test('bar-aligned speed changes preserve final grace-window credit and incoming 
       assert.equal(h.results[0].score, 50);
       assert.equal(h.results[0].exercise, old);
       assert.equal(h.transport.exercise, old);
-      assert.equal(h.transport.pendingStart, boundary + h.transport.duration);
+      assert.equal(h.transport.pendingStart, boundary + 2 * h.transport.duration);
       const fresh = h.transport.scores.get(h.transport.pendingCycle);
       assert.equal(fresh.msPerTick, 60000 / next.playbackBpm / next.ppq);
-      assert.equal(fresh.startTime, boundary + h.transport.duration);
+      assert.equal(fresh.startTime, boundary + 2 * h.transport.duration);
       assert.equal(fresh.expected[0].hit, false);
       assert.equal(h.transport.input(60, true, fresh.startTime - 50 + 80), true);
       h.advance(fresh.startTime);
@@ -353,6 +355,61 @@ test('bar-aligned speed changes preserve final grace-window credit and incoming 
       assert.equal(h.transport.position, 0);
       assert.equal(h.transport.scores.get(h.transport.cycle), fresh);
       assert.equal(fresh.expected[0].credit, 1);
+    } finally { h.transport.stop(); }
+  }
+});
+
+test('click-only transitions mute sustained backing and force exactly one bar of clicks', () => {
+  for (const meter of [{ numerator: 4, denominator: 4 }, { numerator: 3, denominator: 8 }]) {
+    const h = harness();
+    try {
+      const barTicks = 480 * meter.numerator * 4 / meter.denominator;
+      const old = { ...exerciseAt(100), meter, barTicks, bars: 4, durationTicks: barTicks * 4 };
+      old.backing = [
+        { tick: 0, duration: old.durationTicks, pitch: 40, velocity: 90,
+          pitchChanges: [{ tick: barTicks, action: 'retrigger', pitch: 41 }] },
+        { tick: barTicks + 120, duration: 120, pitch: 42, velocity: 90 },
+      ];
+      const next = { ...old, level: 2, backing: [{ tick: 0, duration: 120, pitch: 43, velocity: 90 }] };
+      h.transport.clickEnabled = false;
+      h.transport.latencyMs = 80;
+      h.transport.start('record', old, 120);
+      const origin = h.transport.origin;
+      h.advance(origin);
+      h.advance(origin + 125);
+      h.transport.advanceExercise(next, 90);
+      const start = h.transport.countInStart;
+      const end = h.transport.pendingStart;
+      const silenceCount = h.silences.length;
+      const notesCount = h.notes.length;
+      h.beats.length = 0;
+      assert.equal(end - start, h.transport.beatMs * meter.numerator);
+      for (let beat = 0; beat < meter.numerator; beat++) {
+        h.advance(start + beat * h.transport.beatMs);
+        assert.equal(h.transport.activeNotes.size, 0);
+        assert.equal(h.transport.position, 0);
+        assert.equal(h.transport.heardPosition(start + beat * h.transport.beatMs + 80), 0);
+      }
+      assert.equal(h.silences.length, silenceCount + 1, 'sustained backing is silenced once');
+      assert.deepEqual(h.silences.at(-1), { feedback: false });
+      assert.equal(h.notes.length, notesCount, 'no backing attacks or retriggers during clicks');
+      assert.deepEqual(h.beats.map(({ accent, countIn }) => ({ accent, countIn })),
+        Array.from({ length: meter.numerator }, (_, beat) => ({ accent: beat === 0, countIn: true })));
+      assert.equal(h.transport.input(61, true, start + 80), null);
+      assert.equal(h.transport.feedback.reason, 'count-in');
+      assert.equal(h.results.length, 0, 'the transition is not scored');
+      const score = h.transport.scores.get(h.transport.pendingCycle);
+      assert.equal(h.transport.input(60, true, end - 50 + 80), true, 'early incoming hits still count');
+      h.advance(end);
+      assert.equal(h.transport.exercise, next);
+      assert.equal(h.transport.bpm, 90);
+      assert.equal(h.transport.scores.get(h.transport.cycle), score);
+      assert.deepEqual(h.notes.at(-1), { note: next.backing[0], id: 0, time: end });
+      assert.equal(h.transport.heardPosition(end + 40), 0, 'heard count-in includes synth latency');
+      assert.equal(h.beats.length, meter.numerator, 'Click off resumes after the count-in');
+      h.transport.stop();
+      assert.equal(h.transport.countInStart, null);
+      assert.equal(h.transport.pending, null);
     } finally { h.transport.stop(); }
   }
 });
@@ -369,20 +426,20 @@ test('mid-pattern advancement dispatches the downbeat before UI work and preserv
     const events = h.transport.events;
     const silenceCount = h.silences.length;
     h.transport.advanceExercise(next);
-    assert.equal(h.transport.pendingStart, origin + 2000, 'next bar, not the end of the four-bar pattern');
+    assert.equal(h.transport.countInStart, origin + 2000, 'clicks start on the next bar, not at the pattern end');
+    assert.equal(h.transport.pendingStart, origin + 4000, 'new pattern follows one full bar of clicks');
     assert.equal(h.silences.length, silenceCount, 'scheduling does not cut off outgoing backing');
     h.advance(origin + 500);
     assert.equal(h.notes.at(-1).note.pitch, 40);
     assert.equal(h.transport.events, events);
     h.transport.onLoop = () => h.elapse(150);
-    h.advance(origin + 2000);
-    assert.deepEqual(h.notes.at(-1), { note: next.backing[0], id: 0, time: origin + 2000 });
-    assert.equal(h.transport.origin + h.transport.cycle * h.transport.duration, origin + 2000);
-    h.advance(origin + 2155);
-    assert.equal(h.beats.filter(beat => beat.time === origin + 2000).length, 1);
-    h.advance(origin + 2500);
-    assert.equal(h.beats.at(-1).time, origin + 2500, 'UI time does not move subsequent beats');
-    assert.ok(h.beats.every(beat => !beat.countIn), 'advancement adds no count-in');
+    h.advance(origin + 4000);
+    assert.deepEqual(h.notes.at(-1), { note: next.backing[0], id: 0, time: origin + 4000 });
+    assert.equal(h.transport.origin + h.transport.cycle * h.transport.duration, origin + 4000);
+    h.advance(origin + 4155);
+    assert.equal(h.beats.filter(beat => beat.time === origin + 4000).length, 1);
+    h.advance(origin + 4500);
+    assert.equal(h.beats.at(-1).time, origin + 4500, 'UI time does not move subsequent beats');
   } finally { h.transport.stop(); }
 });
 

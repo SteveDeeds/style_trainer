@@ -16,6 +16,7 @@ export class Transport {
   heardPosition(now = this.now()) {
     if (this.mode !== 'play' && this.mode !== 'record') return this.position;
     const heard = now - this.latencyMs;
+    if (this.countInStart != null && heard >= this.countInStart && heard < this.countInEnd) return 0;
     const score = [...this.scores.values()].find(candidate =>
       heard >= candidate.startTime && heard < candidate.endTime);
     if (score) return (heard - score.startTime) / score.msPerTick;
@@ -93,7 +94,10 @@ export class Transport {
     this.pendingEvents = this.makeEvents(exercise);
     const now = this.now();
     const barMs = this.exercise.barTicks * this.msPerTick;
-    const startTime = this.origin + (Math.floor((now - this.origin) / barMs) + 1) * barMs;
+    this.countInStart = this.origin + (Math.floor((now - this.origin) / barMs) + 1) * barMs;
+    this.countInEnd = this.countInStart + barMs;
+    this.countInMuted = false;
+    const startTime = this.countInEnd;
     const outgoingCycle = Math.max(this.cycle, Math.floor((now - this.origin) / this.duration));
     this.pending = exercise;
     this.pendingBpm = bpm;
@@ -159,10 +163,18 @@ export class Transport {
       advanced = true;
     }
     if (this.mode === 'record') {
-      const beat = Math.floor((now - this.origin) / this.beatMs);
+      const countIn = this.countInStart != null && now >= this.countInStart && now < this.countInEnd;
+      if (countIn && !this.countInMuted) {
+        this.silence({ feedback: false });
+        this.activeNotes.clear();
+        this.guide([]);
+        this.countInMuted = true;
+        this.lastBeat = null;
+      }
+      const beat = Math.floor((now - (countIn ? this.countInStart : this.origin)) / this.beatMs);
       if (beat !== this.lastBeat && !this.finishing) {
         this.lastBeat = beat;
-        if (beat < 0 || this.clickEnabled) this.onBeat(((beat % this.exercise.meter.numerator) + this.exercise.meter.numerator) % this.exercise.meter.numerator === 0, beat < 0);
+        if (countIn || beat < 0 || this.clickEnabled) this.onBeat(((beat % this.exercise.meter.numerator) + this.exercise.meter.numerator) % this.exercise.meter.numerator === 0, countIn || beat < 0);
       }
       const heard = now - this.latencyMs;
       for (const [cycle, score] of this.scores) {
@@ -173,6 +185,10 @@ export class Transport {
         }
       }
       if (this.finishing && heard >= this.finishing) { this.stop({ feedback: false }); return; }
+      if (countIn) {
+        this.position = 0;
+        return;
+      }
     }
     if (this.waiting || this.finishing) return;
     let elapsed = now - this.origin - this.cycle * this.duration;
@@ -275,7 +291,9 @@ export class Transport {
       timestamp -= this.latencyMs;
       const activeScores = [...this.scores.values()];
       const tolerance = activeScores[0]?.halfTolerance ?? TIMING_TOLERANCE_MS;
-      this.feedback = timestamp < this.origin - tolerance ? { reason: 'count-in', offsetMs: null, expectedPitches: [] } :
+      const countIn = timestamp < this.origin - tolerance ||
+        this.countInStart != null && timestamp >= this.countInStart && timestamp < this.countInEnd;
+      this.feedback = countIn ? { reason: 'count-in', offsetMs: null, expectedPitches: [] } :
         inputFeedback(activeScores.flatMap(score => score.expected), pitch, timestamp, tolerance);
       const candidates = activeScores.flatMap(score =>
         score.expected.filter(n => !n.hit && n.pitch === pitch && Math.abs(n.time - timestamp) <= (score.halfTolerance ?? TIMING_TOLERANCE_MS) + 1e-7)
@@ -290,7 +308,7 @@ export class Transport {
       }
       const score = activeScores.find(candidate => timestamp >= candidate.startTime && timestamp < candidate.endTime);
       score?.input(pitch, timestamp);
-      return timestamp < this.origin - tolerance ? null : false;
+      return countIn ? null : false;
     }
     return null;
   }
@@ -307,6 +325,9 @@ export class Transport {
     this.pendingStart = null;
     this.pendingCycle = null;
     this.pendingEvents = null;
+    this.countInStart = null;
+    this.countInEnd = null;
+    this.countInMuted = false;
     this.feedback = null;
     this.held.clear();
     this.silence({ feedback });

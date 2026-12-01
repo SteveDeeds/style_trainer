@@ -467,9 +467,10 @@ markers follow the engraved note spacing, including unequal rhythmic spacing.
   the quiz's final ±1/16-note scoring grace window.
 - **Three eligible loops each scoring ≥80%** unlock the next density
   layer without stopping recording. Once scoring's final ±1/16-note grace
-  window closes, density and tempo changes start a full new pattern on the
-  **next bar's downbeat**, using the existing beat grid with no new count-in.
-  Backing continues until that downbeat; any outgoing partial pass is not scored.
+  window closes, the **next bar's downbeat** starts one full bar of clicks only
+  at the outgoing tempo, even with Click off. Backing is silenced for that bar,
+  then the new density or tempo starts its full pattern on the following downbeat.
+  Any outgoing partial pass and the click-only bar are not scored.
   Mastering **Level 4 at 100%** saves a
   checkmark on its tile, plays an in-key trumpet-style fanfare, and starts
   **Play by memory** without stopping, hiding the last bar first.
